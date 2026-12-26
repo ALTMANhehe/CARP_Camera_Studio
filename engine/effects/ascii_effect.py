@@ -1,9 +1,9 @@
 """ASCII effect for CARP.
 
-Renders the entire camera frame as ASCII characters based on brightness.
+Pure black-and-white ASCII over the entire camera frame based on brightness.
 Fully vectorized NumPy implementation: builds a glyph atlas once, then uses
-fancy indexing to scatter characters across the frame without per-cell Python
-loops.
+fancy indexing to scatter white characters on a black canvas without per-cell
+Python loops. Dark areas are lightened so dark parts still get white glyphs.
 """
 
 import cv2
@@ -16,8 +16,6 @@ STEP_X = 5
 STEP_Y = 6
 CHAR_SCALE = 0.28
 CHAR_THICKNESS = 1
-BG_COLOR = (0, 0, 0)
-ASCII_COLOR = (255, 255, 255)
 
 
 class AsciiEffect(Effect):
@@ -29,8 +27,6 @@ class AsciiEffect(Effect):
         self.step_y = STEP_Y
         self.char_scale = CHAR_SCALE
         self.thickness = CHAR_THICKNESS
-        self.color = ASCII_COLOR
-        self.bg = BG_COLOR
         self.font = cv2.FONT_HERSHEY_SIMPLEX
         # Pre-render each character to a small bitmap atlas (shape: n_chars x cell_h x cell_w)
         cell_w = max(4, self.step_x)
@@ -57,25 +53,25 @@ class AsciiEffect(Effect):
 
         gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
 
-        # Dim the original frame slightly so ASCII stands out softly.
-        out = (frame.astype(np.float32) * 0.55).astype(np.uint8)
+        # Lighten dark areas so every cell gets a visible glyph (no pure black).
+        boosted = np.clip(gray.astype(np.float32) * 1.4 + 45, 0, 255).astype(np.uint8)
+
+        # Pure black canvas.
+        out = np.zeros((h, w), dtype=np.uint8)
 
         ys = np.arange(0, h, cell_h)
         xs = np.arange(0, w, cell_w)
         if ys.size == 0 or xs.size == 0:
-            return frame
+            return np.stack([out, out, out], axis=2)
         grid_y, grid_x = np.meshgrid(ys, xs, indexing="ij")
 
-        brightness = gray[grid_y, grid_x].astype(np.float32)
+        brightness = boosted[grid_y, grid_x].astype(np.float32)
         n = len(self.ramp)
         idx_grid = (brightness * (n / 256.0)).astype(np.int32)
         np.clip(idx_grid, 0, n - 1, out=idx_grid)
 
-        ny, nx = idx_grid.shape
-
         # Repeat each cell's char index across its cell_h x cell_w block
         idx_full = np.repeat(np.repeat(idx_grid, cell_h, axis=0), cell_w, axis=1)
-        # Crop/pad to actual frame size
         if idx_full.shape[0] > h:
             idx_full = idx_full[:h, :]
         if idx_full.shape[1] > w:
@@ -92,6 +88,5 @@ class AsciiEffect(Effect):
 
         # Vectorized scatter: glyphs[char_idx, local_y, local_x]
         out_gray = self.glyphs[idx_full, local_y, local_x]
-        mask = (out_gray > 128)[..., None]
-        out = np.where(mask, self.color, out).astype(np.uint8)
-        return out
+        out = np.where(out_gray > 128, 255, out).astype(np.uint8)
+        return np.stack([out, out, out], axis=2)
