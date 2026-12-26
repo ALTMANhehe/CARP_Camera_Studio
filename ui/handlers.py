@@ -1319,7 +1319,11 @@ class HandlersMixin:
 
         # --- transition progress (0=splash, 1=camera) ---
         t = 1.0 - opacity
-        eased = t * t * (3.0 - 2.0 * t)  # smoothstep
+        # dir_t always goes 0→1 regardless of start/stop direction.
+        # On Start: t goes 0→1. On Stop: t goes 1→0, so dir_t = 1-t goes 0→1.
+        is_stopping = bool(getattr(self, "_stop_pending", False))
+        dir_t = t if not is_stopping else (1.0 - t)
+        eased = dir_t * dir_t * (3.0 - 2.0 * dir_t)  # smoothstep
         w, h = size.width(), size.height()
 
         # Scale both frames to label size
@@ -1331,21 +1335,34 @@ class HandlersMixin:
 
         # --- draw splash layer ---
         if splash_s is not None:
-            # Horizontal slide: shift splash left as transition progresses
-            slide_px = int(eased * w)
             shifted = np.zeros_like(splash_s)
-            if slide_px < w:
-                n = max(0, w - slide_px)
-                shifted[:, :n] = splash_s[:, slide_px:slide_px + n]
+            if is_stopping:
+                # Splash enters from RIGHT: at dir_t=0 it's off-screen right,
+                # at dir_t=1 it's full screen at position 0.
+                slide_px = int((1.0 - eased) * w)
+                if slide_px < w:
+                    n = max(0, w - slide_px)
+                    shifted[:, slide_px:slide_px + n] = splash_s[:, :n]
+            else:
+                # Splash exits LEFT: at dir_t=0 full screen, at dir_t=1 off-screen left.
+                slide_px = int(eased * w)
+                if slide_px < w:
+                    n = max(0, w - slide_px)
+                    shifted[:, :n] = splash_s[:, slide_px:slide_px + n]
 
             out = np.maximum(out, shifted)
 
         # --- wave edge mask: left=splash, right=camera ---
         y_coords = np.arange(h, dtype=np.float32)
-        base_edge = w * (1.0 - eased)
-        wave_amp = 45.0 * np.sin(np.pi * t)
+        if is_stopping:
+            # Edge moves right (0→w): splash covers from right side.
+            base_edge = w * eased
+        else:
+            # Edge moves left (w→0): camera reveals from right side.
+            base_edge = w * (1.0 - eased)
+        wave_amp = 45.0 * np.sin(np.pi * dir_t)
         wave_freq = 0.015
-        wave_phase = t * 8.0
+        wave_phase = dir_t * 8.0
         edge_x = base_edge + wave_amp * np.sin(y_coords * wave_freq + wave_phase)
         edge_x = np.clip(edge_x, 0, w)
 
