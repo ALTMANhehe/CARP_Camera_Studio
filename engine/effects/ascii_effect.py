@@ -89,5 +89,6 @@ class AsciiEffect(Effect):
 
         # Vectorized scatter: glyphs[char_idx, local_y, local_x]
         out_gray = self.glyphs[idx_full, local_y, local_x]
-        out = np.where(out_gray > 128, self.color, self.bg).astype(np.uint8)
+        mask = (out_gray > 128)[..., None]
+        out = np.where(mask, self.color, self.bg).astype(np.uint8)
         return out
