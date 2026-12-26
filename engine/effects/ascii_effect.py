@@ -1,14 +1,14 @@
-"""ASCII silhouette effect for CARP.
+"""ASCII effect for CARP.
 
-Renders the segmented person as white ASCII characters on a black canvas,
-based on frame brightness. Uses the existing person segmentation mask
-(no extra models).
+Renders the entire camera frame as ASCII characters based on brightness.
+Uses a pre-rendered character atlas for fast blitting instead of calling
+cv2.putText per grid cell.
 """
 
 import cv2
 import numpy as np
 
-from engine.effects.base import Effect, mask_alpha
+from engine.effects.base import Effect
 
 ASCII_RAMP = " .:-=+*#%@"
 STEP_X = 5
@@ -31,6 +31,18 @@ class AsciiEffect(Effect):
         self.color = ASCII_COLOR
         self.bg = BG_COLOR
         self.font = cv2.FONT_HERSHEY_SIMPLEX
+        # Pre-render each character to a small bitmap (atlas) for fast blitting.
+        self._atlas = {}
+        cell_w = max(4, self.step_x)
+        cell_h = max(4, self.step_y)
+        for ch in self.ramp:
+            bitmap = np.zeros((cell_h, cell_w), dtype=np.uint8)
+            (tw, th), _ = cv2.getTextSize(ch, self.font, self.char_scale, self.thickness)
+            tx = max(0, (cell_w - tw) // 2)
+            ty = max(0, cell_h - max(1, th // 4))
+            cv2.putText(bitmap, ch, (tx, ty), self.font, self.char_scale, 255,
+                        self.thickness, cv2.LINE_AA)
+            self._atlas[ch] = bitmap
 
     def apply(self, frame, background, person_mask, active, dt, raw_frame=None):
         if not active or frame is None:
@@ -38,8 +50,6 @@ class AsciiEffect(Effect):
 
         h, w = frame.shape[:2]
         canvas = np.full((h, w, 3), self.bg, dtype=np.uint8)
-
-        alpha = mask_alpha(person_mask)
         gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
 
         ys = np.arange(0, h, self.step_y)
@@ -48,29 +58,32 @@ class AsciiEffect(Effect):
             return canvas
         grid_y, grid_x = np.meshgrid(ys, xs, indexing="ij")
 
-        if alpha is not None:
-            visible = alpha[grid_y, grid_x] > 0.5
-        else:
-            # No segmentation mask available: fall back to full-frame ASCII.
-            visible = np.ones(grid_y.shape, dtype=bool)
-
-        if not visible.any():
-            return canvas
-
         brightness = gray[grid_y, grid_x].astype(np.float32)
         n = len(self.ramp)
         idx = (brightness * (n / 256.0)).astype(np.int32)
         np.clip(idx, 0, n - 1, out=idx)
 
-        px = grid_x[visible]
-        py = grid_y[visible]
-        ci = idx[visible]
-
-        for x, y, i in zip(px.tolist(), py.tolist(), ci.tolist()):
-            ch = self.ramp[i]
-            if ch == " ":
+        cell_w = max(4, self.step_x)
+        cell_h = max(4, self.step_y)
+        for ri in range(len(ys)):
+            y0 = int(ys[ri])
+            y1 = min(h, y0 + cell_h)
+            if y1 <= y0:
                 continue
-            cv2.putText(canvas, ch, (int(x), int(y)), self.font,
-                        self.char_scale, self.color, self.thickness, cv2.LINE_AA)
+            for ci in range(len(xs)):
+                ch = self.ramp[int(idx[ri, ci])]
+                if ch == " ":
+                    continue
+                bmp = self._atlas[ch]
+                x0 = int(xs[ci])
+                x1 = min(w, x0 + cell_w)
+                if x1 <= x0:
+                    continue
+                bh = y1 - y0
+                bw = x1 - x0
+                region = canvas[y0:y1, x0:x1, :]
+                bmp_region = bmp[:bh, :bw]
+                mask = bmp_region > 128
+                region[mask] = self.color
 
         return canvas
