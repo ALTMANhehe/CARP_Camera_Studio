@@ -56,8 +56,8 @@ class AsciiEffect(Effect):
         # Lighten dark areas so every cell gets a visible glyph (no pure black).
         boosted = np.clip(gray.astype(np.float32) * 1.4 + 45, 0, 255).astype(np.uint8)
 
-        # Pure black canvas.
-        out = np.zeros((h, w), dtype=np.uint8)
+        # Dark grey canvas so nothing goes fully black.
+        out = np.full((h, w), 72, dtype=np.uint8)
 
         ys = np.arange(0, h, cell_h)
         xs = np.arange(0, w, cell_w)
