@@ -11,7 +11,7 @@ import numpy as np
 
 from engine.effects.base import Effect
 
-ASCII_RAMP = ".:-=+*#%@"
+ASCII_RAMP = " .:-=+*#%@"
 STEP_X = 5
 STEP_Y = 6
 CHAR_SCALE = 0.28
@@ -57,8 +57,8 @@ class AsciiEffect(Effect):
 
         gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
 
-        # Dim the original frame so ASCII stands out, but never fully black.
-        out = (frame.astype(np.float32) * 0.35).astype(np.uint8)
+        # Dim the original frame slightly so ASCII stands out softly.
+        out = (frame.astype(np.float32) * 0.55).astype(np.uint8)
 
         ys = np.arange(0, h, cell_h)
         xs = np.arange(0, w, cell_w)
