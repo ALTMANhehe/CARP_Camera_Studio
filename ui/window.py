@@ -37,6 +37,7 @@ from ui.themes import (
 from ui.settings_store import SETTINGS_FILE, _load_settings
 from ui.sound_player import _prune_sound_procs, _stop_all_sounds
 from ui.common import _widget_alive, _tint_pixmap
+from ui.multi_action import GestureForcedEffects
 from ui.tabs.effects import EffectsTabMixin
 from ui.tabs.gestures import GesturesTabMixin
 from ui.tabs.overlays import OverlaysTabMixin
@@ -202,7 +203,6 @@ class AyecamQt(EffectsTabMixin, GesturesTabMixin, OverlaysTabMixin, SoundsTabMix
             },
             "gesture_gates": {g: _Gate() for g in ("two_hands_chest", "joined_palms", "fingers_forehead")},
             "effect_toggles": {g: False for g in self.gesture_list},
-            "forced_effects": {},
             "background": None,
             "bg_state": "idle",
             "bg_phase_start": 0.0,
@@ -251,6 +251,7 @@ class AyecamQt(EffectsTabMixin, GesturesTabMixin, OverlaysTabMixin, SoundsTabMix
             "air_draw_last": None,
             "chroma_key_rgb": tuple(self.settings.get("chroma_key_rgb", [0, 255, 0])),
         }
+        self.state["forced_effects"] = GestureForcedEffects(self.state)
         self.forced_effects = self.state["forced_effects"]
 
         self.worker = None
@@ -606,7 +607,7 @@ class AyecamQt(EffectsTabMixin, GesturesTabMixin, OverlaysTabMixin, SoundsTabMix
             self._log(f"Effect '{effect_name}' not found")
             return
         key = "transform_png" if effect_name in ("transform_png", "add_png") else effect_name
-        new_state = not self.forced_effects.get(key, False)
+        new_state = not self.forced_effects.manual(key)
         self.forced_effects[key] = new_state
         if key == "transform_png":
             self.forced_effects["add_png"] = new_state
@@ -1165,9 +1166,9 @@ class AyecamQt(EffectsTabMixin, GesturesTabMixin, OverlaysTabMixin, SoundsTabMix
         for name, btn in list(self._toggle_buttons.items()) + getattr(self, "_extra_toggles", []):
             if not _widget_alive(btn):
                 continue
-            on = bool(self.forced_effects.get(name, False))
+            on = bool(self.forced_effects.manual(name))
             if name == "transform_png":
-                on = on or bool(self.forced_effects.get("add_png", False))
+                on = on or bool(self.forced_effects.manual("add_png"))
             btn.setCheckable(True)
             btn.setChecked(on)
             text = f"{self.TOGGLE_LABELS[name]}: {'ON' if on else 'OFF'}"

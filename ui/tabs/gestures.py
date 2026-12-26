@@ -20,6 +20,7 @@ from engine.gestures import (
     save_bindings, classify_gesture,
 )
 from ui.common import SegSwitch
+from ui.multi_action import ActionSplit
 
 
 class _EnableButton(QPushButton):
@@ -577,9 +578,9 @@ class GesturesTabMixin:
             effect_cb.addItems(effect_values)
             effect_cb.setCurrentText(binding.get("effect", "(None)"))
             effect_cb.setToolTip(f"Effect for {g}")
-            effect_cb.currentTextChanged.connect(
-                lambda txt, gg=g: self._set_binding(gg, effect=txt))
-            table.setCellWidget(row, 1, effect_cb)
+            table.setCellWidget(row, 1, ActionSplit(
+                effect_cb, self.bindings.setdefault(g, {}), self.effect_names,
+                lambda txt, gg=g: self._set_binding(gg, effect=txt)))
 
             status_item = QTableWidgetItem("○")
             status_item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -615,9 +616,9 @@ class GesturesTabMixin:
             combo.addItems(effect_values)
             combo.setCurrentText(binding.get("effect", "(None)"))
             combo.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
-            combo.currentTextChanged.connect(
-                lambda txt, gg=name: self._set_binding(gg, effect=txt))
-            lay.addWidget(combo)
+            lay.addWidget(ActionSplit(
+                combo, self.bindings.setdefault(name, {}), self.effect_names,
+                lambda txt, gg=name: self._set_binding(gg, effect=txt)))
             modes = sorted(TRIGGER_MODES, key=lambda m: m != "hold")  # Hold on the left
             buttons = [QPushButton(str(m).capitalize()) for m in modes]
             switch = SegSwitch(buttons)

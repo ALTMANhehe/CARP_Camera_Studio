@@ -1,4 +1,4 @@
-"""UI tab builders (mixed into AyecamQt).
+"""UI tab builders (mixed into CarpQt).
 
 Ownership (split plan): Person B (UI/settings).
 This is a mechanical extraction to keep ui_window.py smaller.
@@ -35,6 +35,7 @@ from ui.settings_store import (
     _play_sound_file, _stop_all_sounds,
 )
 from ui.themes import THEMES, _normalize_hex_color, DEFAULT_CUSTOM_COLORS, _contrast_text
+from ui.multi_action import ActionSplit
 
 import sys
 if str(EFFECTS_DIR) not in sys.path:
@@ -768,7 +769,7 @@ class TabsMixin:
         self.stop_btn = QPushButton("Stop")
         self.stop_btn.setEnabled(False)
         self.stop_btn.setToolTip("Stops the camera. Also stops sounds, because leftover noise is rude.")
-        self.stop_btn.clicked.connect(self._stop)
+        self.stop_btn.clicked.connect(self._on_stop_clicked)
         row2.addWidget(self.start_btn)
         row2.addWidget(self.stop_btn)
         cam_lay.addLayout(row2)
@@ -799,7 +800,8 @@ class TabsMixin:
         qx_lay.setSpacing(5)
         row = QHBoxLayout()
         row.addWidget(QLabel("Toggles:"))
-        for i, name in enumerate(("goku_teleport", "face_pixelate", "glitch", "text_overlay")):
+        for i, name in enumerate(("goku_teleport", "face_pixelate", "glitch",
+                                  "watchdog-Ayelinn(WIP)", "text_overlay")):
             btn = QPushButton(f"{self.TOGGLE_LABELS[name]}: OFF")
             btn.clicked.connect(lambda _c=False, n=name: self._toggle_effect(n))
             row.addWidget(btn)
@@ -1161,21 +1163,21 @@ class TabsMixin:
                 mb.setChecked(mode == current)
                 mb.clicked.connect(
                     lambda _c=False, gg=g, m=mode: self._set_binding(gg, mode=m))
-            table.setCellWidget(row, 3, switch)
+            table.setCellWidget(row, 1, switch)
             table.verticalHeader().setDefaultSectionSize(34)
 
             effect_cb = QComboBox()
             effect_cb.addItems(effect_values)
-            effect_cb.setCurrentText(binding.get("efffect", "(None)"))
+            effect_cb.setCurrentText(binding.get("effect", "(None)"))
             effect_cb.setToolTip(f"Effect for {g}")
-            effect_cb.currentTextChanged.connect(
-                lambda txt, gg=g: self._set_binding(gg, effect=txt))
-            table.setCellWidget(row, 1, effect_cb)
+            table.setCellWidget(row, 2, ActionSplit(
+                effect_cb, self.bindings.setdefault(g, {}), self.effect_names,
+                lambda txt, gg=g: self._set_binding(gg, effect=txt)))
 
             status_item = QTableWidgetItem("○")
             status_item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
             status_item.setForeground(QColor("#999999"))
-            table.setItem(row, 2, status_item)
+            table.setItem(row, 3, status_item)
             self._gesture_status_items[g] = status_item
 
     def _set_binding(self, gesture, effect=None, mode=None):
@@ -2247,7 +2249,7 @@ class TabsMixin:
         left_layout = QVBoxLayout(left)
         left_layout.setContentsMargins(0, 0, 0, 0)
         left_layout.setSpacing(6)
-        self.preview_label = QLabel("Preview")
+        self.preview_label = QLabel()
         self.preview_label.setMinimumSize(320, 240)
         self.preview_label.setSizePolicy(free, free)
         self.preview_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -2601,7 +2603,7 @@ class TabsMixin:
         self.start_btn.clicked.connect(self._start)
         self.stop_btn = QPushButton("Stop")
         self.stop_btn.setEnabled(False)
-        self.stop_btn.clicked.connect(self._stop)
+        self.stop_btn.clicked.connect(self._on_stop_clicked)
         row2.addWidget(SegSwitch((self.start_btn, self.stop_btn)))
         row2.addStretch(1)
         self.start_btn.clicked.connect(self._sync_run_switch)
@@ -2617,7 +2619,8 @@ class TabsMixin:
         qx_lay.addWidget(QLabel("Quick Toggles"))
         grid = QGridLayout()
         grid.setSpacing(6)
-        names = ("goku_teleport", "face_pixelate", "glitch", "ascii", "text_overlay")
+        names = ("goku_teleport", "face_pixelate", "glitch", "ascii",
+                 "watchdog-Ayelinn(WIP)", "text_overlay")
         for n, name in enumerate(names):
             btn = QPushButton(f"{self.TOGGLE_LABELS[name]}: OFF")
             btn.clicked.connect(lambda _c=False, e=name: self._toggle_effect(e))

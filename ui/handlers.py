@@ -1,4 +1,4 @@
-"""UI handlers/runtime methods (mixed into AyecamQt).
+"""UI handlers/runtime methods (mixed into CarpQt).
 
 Ownership (split plan): Person B (UI/settings) for controls/settings/presets.
 Some handlers touch worker/runtime wiring (shared with Person A/C) - keep thin.
@@ -25,11 +25,11 @@ from PyQt6.QtWidgets import (
     QDoubleSpinBox, QSpinBox, QColorDialog, QMessageBox, QHeaderView,
     QSizePolicy, QApplication, QToolTip,
 )
-from PyQt6.QtGui import QColor, QDesktopServices, QPixmap, QImage, QIcon
+from PyQt6.QtGui import QColor, QDesktopServices, QPixmap, QImage, QIcon, QPainter
 from PyQt6.QtCore import Qt, QUrl, QTimer, QThread, QEvent, QPoint, QPointF
 
 from pipeline import platform as platform_layer
-from pipeline.worker import AyecamWorker
+from pipeline.worker import CarpWorker
 from app.config import HERE, GESTURE_HOLD_SECONDS, TRIGGER_MODES, EFFECTS_DIR
 from engine.gestures import save_bindings
 from ui.settings_store import (
@@ -89,7 +89,7 @@ class HandlersMixin:
             self._log(f"Effect '{effect_name}' not found")
             return
         key = "transform_png" if effect_name in ("transform_png", "add_png") else effect_name
-        new_state = not self.forced_effects.get(key, False)
+        new_state = not self.forced_effects.manual(key)
         self.forced_effects[key] = new_state
         if key == "transform_png":
             self.forced_effects["add_png"] = new_state
@@ -1080,7 +1080,7 @@ class HandlersMixin:
         self.state["vcam_device"] = str(self.settings["vcam_device"])
         self.state["stop_event"] = threading.Event()
 
-        self.worker = AyecamWorker(self.state)
+        self.worker = CarpWorker(self.state)
         self.worker.log_signal.connect(self._append_log_ui)
         self.worker.effect_sound_triggered.connect(self._on_effect_sound)
         self.worker_thread = QThread(self)
@@ -1121,7 +1121,7 @@ class HandlersMixin:
         _stop_all_sounds()
         if self._running:
             self._log("Panic stop: stopping camera and sounds.")
-            self._stop()
+            self._stop(immediate=True)
         else:
             self._log("Stopped all sounds.")
 
@@ -1136,7 +1136,7 @@ class HandlersMixin:
 
         shots_dir = os.path.join(HERE, "screenshots")
         os.makedirs(shots_dir, exist_ok=True)
-        name = time.strftime("ayecam_%Y-%m-%d_%H-%M-%S.png")
+        name = time.strftime("carp_%Y-%m-%d_%H-%M-%S.png")
         out_path = os.path.join(shots_dir, name)
 
         ok = cv2.imwrite(out_path, frame_copy)
@@ -1145,8 +1145,37 @@ class HandlersMixin:
         else:
             self._log("Could not save screenshot (idk why).")
 
-    def _stop(self):
+    def _finish_stop(self):
+        """Actually shut down the capture worker and clear the frozen frame."""
+        self._stop_pending = False
+        self._stop_fade_done_time = 0.0
         self.state["stop_event"].set()
+        self._running = False
+        st = self.state
+        with st["frame_lock"]:
+            st["latest_preview"] = None
+            st["latest_output"] = None
+        self._last_shown_counter = st["frame_counter"]
+        self._frame_pixmap = None
+        self._show_preview_placeholder()
+
+    def _on_stop_clicked(self, *_args):
+        """Slot for the Stop button: ignore QPushButton.clicked's checked bool."""
+        self._stop(immediate=False)
+
+    def _stop(self, immediate: bool = False):
+        """Fade the splash in over the live feed first; camera stops 0.5s after fade completes."""
+        if not self._running:
+            return
+        if immediate:
+            self._finish_stop()
+            return
+        if getattr(self, "_stop_pending", False):
+            return
+        self._stop_pending = True
+        self._stop_fade_done_time = 0.0
+        self.stop_btn.setEnabled(False)
+        self._show_preview_placeholder()  # 2s fade-in starts here
 
     def _refresh_cameras(self):
         if self._running:
@@ -1195,26 +1224,152 @@ class HandlersMixin:
             self.worker_thread = None
         self.worker = None
         self._running = False
+        self._stop_pending = False
+        st = self.state
+        with st["frame_lock"]:
+            st["latest_preview"] = None
+            st["latest_output"] = None
+        self._last_shown_counter = st["frame_counter"]
+        self._frame_pixmap = None
         for attr, enabled in (("start_btn", True), ("stop_btn", False),
                               ("cam_combo", True), ("refresh_cam_btn", True)):
             widget = getattr(self, attr, None)
             if _widget_alive(widget):
                 widget.setEnabled(enabled)
         self._sync_run_switch()
+        self._show_preview_placeholder()
+
+    # ------------------------------------------------------------------ preview splash / fade
+
+    def _set_splash_target(self, target: float):
+        if abs(target - getattr(self, "_splash_target", 1.0)) < 1e-6:
+            return
+        self._splash_anim_from = getattr(self, "_splash_opacity", 1.0)
+        self._splash_target = float(target)
+        self._splash_anim_start = time.monotonic()
+
+    def _tick_splash_opacity(self) -> bool:
+        opacity = getattr(self, "_splash_opacity", 1.0)
+        target = getattr(self, "_splash_target", 1.0)
+        if abs(opacity - target) < 1e-6:
+            return False
+        dur = max(0.01, float(getattr(self, "_splash_duration", 0.45)))
+        t = min(1.0, (time.monotonic() - getattr(self, "_splash_anim_start", 0.0)) / dur)
+        eased = t * t * (3.0 - 2.0 * t)  # smoothstep
+        anim_from = getattr(self, "_splash_anim_from", opacity)
+        self._splash_opacity = anim_from + (target - anim_from) * eased
+        if t >= 1.0:
+            self._splash_opacity = target
+        return True
+
+    def _composite_preview(self):
+        """Draw live frame + CARP splash blended by _splash_opacity."""
+        preview = getattr(self, "preview_label", None)
+        if not _widget_alive(preview):
+            return
+        size = preview.size()
+        if size.width() <= 0 or size.height() <= 0:
+            return
+        if getattr(self, "_splash_cap", None) is None:
+            splash_path = os.path.join(HERE, "Pics", "Preview1.mp4")
+            cap = cv2.VideoCapture(splash_path) if os.path.exists(splash_path) else None
+            self._splash_cap = cap
+            self._splash_cap_size = None
+            self._splash_video_last_time = 0.0
+            self._splash_scaled = None
+            self._placeholder_size = None
+
+        cap = self._splash_cap
+        splash = None
+        if cap is not None and cap.isOpened():
+            # read next frame, loop when exhausted
+            ret, vid_frame = cap.read()
+            if not ret:
+                cap.set(cv2.CAP_PROP_POS_FRAMES, 0)
+                ret, vid_frame = cap.read()
+            if ret:
+                rgb = cv2.cvtColor(vid_frame, cv2.COLOR_BGR2RGB)
+                h, w = rgb.shape[:2]
+                img = QImage(rgb.data, w, h, w * 3, QImage.Format.Format_RGB888).copy()
+                splash = QPixmap.fromImage(img)
+                self._splash_pixmap = splash
+            else:
+                splash = getattr(self, "_splash_pixmap", QPixmap())
+        else:
+            splash = getattr(self, "_splash_pixmap", QPixmap())
+
+        opacity = getattr(self, "_splash_opacity", 1.0)
+        frame = getattr(self, "_frame_pixmap", None)
+
+        # Always re-scale the fresh frame
+        cur_size = (size.width(), size.height())
+        self._placeholder_size = cur_size
+        splash_scaled = (splash.scaled(size, Qt.AspectRatioMode.KeepAspectRatio,
+                                       Qt.TransformationMode.SmoothTransformation)
+                         if (splash is not None and not splash.isNull()) else QPixmap())
+        self._splash_scaled = splash_scaled
+
+        has_frame = frame is not None and not frame.isNull()
+        if opacity >= 1.0:
+            if not splash_scaled.isNull():
+                preview.setPixmap(splash_scaled)
+            else:
+                preview.setText("")
+            return
+        if opacity <= 0.0:
+            if has_frame:
+                preview.setPixmap(frame)
+            else:
+                out = QPixmap(size)
+                out.fill(QColor("#0A090A"))
+                preview.setPixmap(out)
+            return
+
+        # True crossfade: result = splash * opacity + frame * (1 - opacity).
+        out = QPixmap(size)
+        out.fill(QColor("#0A090A"))
+        painter = QPainter(out)
+        if not splash_scaled.isNull():
+            painter.setOpacity(opacity)
+            px = (size.width() - splash_scaled.width()) // 2
+            py = (size.height() - splash_scaled.height()) // 2
+            painter.drawPixmap(px, py, splash_scaled)
+        if has_frame:
+            painter.setCompositionMode(QPainter.CompositionMode.CompositionMode_Plus)
+            painter.setOpacity(1.0 - opacity)
+            fx = (size.width() - frame.width()) // 2
+            fy = (size.height() - frame.height()) // 2
+            painter.drawPixmap(fx, fy, frame)
+        painter.end()
+        preview.setPixmap(out)
+
+    def _show_preview_placeholder(self):
+        """Fade the CARP splash art back in (used at startup and on stop)."""
+        self._set_splash_target(1.0)
+        self._showing_placeholder = True
+        self._composite_preview()
 
     # ------------------------------------------------------------------ UI poll (33 ms)
 
     def _poll_ui(self):
         _prune_sound_procs()
+        preview = getattr(self, "preview_label", None)
         st = self.state
         with st["frame_lock"]:
             frame = st["latest_preview"]
             counter = st["frame_counter"]
             frame_copy = None if frame is None else frame.copy()
-        preview = getattr(self, "preview_label", None)
-        if (frame_copy is not None and counter != self._last_shown_counter
+        resized = False
+        if _widget_alive(preview):
+            size = preview.size()
+            if size.width() > 0 and size.height() > 0 and (size.width(), size.height()) != getattr(self, "_placeholder_size", (0, 0)):
+                resized = True
+        frame_changed = False
+        if (self._running and frame_copy is not None and counter != self._last_shown_counter
                 and _widget_alive(preview)):
+            frame_changed = True
             self._last_shown_counter = counter
+            self._showing_placeholder = False
             if getattr(self, "_preview_mirrored", False):
                 frame_copy = cv2.flip(frame_copy, 1)
             rgb = cv2.cvtColor(frame_copy, cv2.COLOR_BGR2RGB)
@@ -1226,7 +1381,29 @@ class HandlersMixin:
             if label_size.width() > 0 and label_size.height() > 0:
                 pix = pix.scaled(label_size, Qt.AspectRatioMode.KeepAspectRatio,
                                  Qt.TransformationMode.SmoothTransformation)
-            preview.setPixmap(pix)
+            self._frame_pixmap = pix
+            # Dissolve the splash into the live frame once video is actually flowing,
+            # unless we're in the middle of fading it back in before stopping.
+            if (not getattr(self, "_stop_pending", False)
+                    and getattr(self, "_splash_target", 1.0) > 0.0):
+                self._set_splash_target(0.0)
+        # Advance the idle splash video one frame on every poll tick so it
+        # actually plays (not a still image).
+        splash_changed = False
+        cap = getattr(self, "_splash_cap", None)
+        if cap is not None and cap.isOpened():
+            splash_changed = True
+
+        animating = self._tick_splash_opacity()
+        if _widget_alive(preview) and (resized or animating or frame_changed or splash_changed):
+            self._composite_preview()
+        if getattr(self, "_stop_pending", False):
+            if (self._splash_opacity >= getattr(self, "_splash_target", 1.0) - 1e-6
+                    and getattr(self, "_stop_fade_done_time", 0.0) == 0.0):
+                self._stop_fade_done_time = time.monotonic()
+            if getattr(self, "_stop_fade_done_time", 0.0) > 0.0:
+                if time.monotonic() - self._stop_fade_done_time >= 0.5:
+                    self._finish_stop()
 
         bg_status = getattr(self, "bg_status_label", None)
         if _widget_alive(bg_status):
@@ -1261,9 +1438,9 @@ class HandlersMixin:
         for name, btn in list(self._toggle_buttons.items()) + getattr(self, "_extra_toggles", []):
             if not _widget_alive(btn):
                 continue
-            on = bool(self.forced_effects.get(name, False))
+            on = bool(self.forced_effects.manual(name))
             if name == "transform_png":
-                on = on or bool(self.forced_effects.get("add_png", False))
+                on = on or bool(self.forced_effects.manual("add_png"))
             btn.setCheckable(True)
             btn.setChecked(on)
             text = f"{self.TOGGLE_LABELS[name]}: {'ON' if on else 'OFF'}"
