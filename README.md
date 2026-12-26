@@ -1,5 +1,7 @@
 # CARP — Carp Camera Studio
 
+![CARP logo](Pics/carplogo.png)
+
 Cross-platform webcam effects app (PyQt6) for **Linux** and **Windows 11**.
 
 CARP applies real-time effects to your webcam and can output the result as a virtual camera so it works in **Discord, Zoom, and Teams**.
@@ -15,7 +17,7 @@ CARP applies real-time effects to your webcam and can output the result as a vir
 - **Add PNG:** multiple PNGs, drag to move, corner-resize handles, per-PNG size/anchor/offset, optional anchor (auto/bottom/middle/off), and per-PNG fade.
 - **Text Overlay:** draggable topmost text with font, size, color, bold/italic/shadow, and left/center/right alignment.
 - **Disappear:** manual toggle that hides/shows you using a captured background (independent of PNGs).
-- **ASCII:** silhouette-only ASCII effect (uses the person segmentation mask) with tight character spacing; available in Quick Toggles and bindable to gestures.
+- **ASCII:** full-frame ASCII effect that renders every part of the camera feed as brightness-based characters; available in Quick Toggles and bindable to gestures.
 - Face pixelate, overlays, glitch, and other effects.
 - Presets (save/load/import/export), themes (Monochrome/Noctalia/Christmas Dark/Blue), New/Classic UI modes, screenshots, camera refresh/flip/shortcuts.
 - Gesture bindings + soundboard support.
@@ -76,14 +78,6 @@ python3 app/main.py
 ```
 
 See [`docs/SETUP.md`](docs/SETUP.md) for setup details and [`STRUCTURE.md`](STRUCTURE.md) for the code layout/ownership map.
-
-## Handy UI shortcuts
-
-- `Ctrl+S` — save a screenshot of the current preview
-- `Ctrl+F` — flip/mirror the preview
-- `Ctrl+R` — rescan cameras (only while stopped)
-- `Ctrl+M` — toggle New/Classic UI
-- `Esc` — panic stop (stop camera + sounds)
 
 Window size/position is remembered between runs. Screenshots are saved to `screenshots/`.
 
