@@ -11,7 +11,7 @@ import numpy as np
 
 from engine.effects.base import Effect
 
-ASCII_RAMP = " .:-=+*#%@"
+ASCII_RAMP = ".:-=+*#%@"
 STEP_X = 5
 STEP_Y = 6
 CHAR_SCALE = 0.28
@@ -57,6 +57,9 @@ class AsciiEffect(Effect):
 
         gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
 
+        # Dim the original frame so ASCII stands out, but never fully black.
+        out = (frame.astype(np.float32) * 0.35).astype(np.uint8)
+
         ys = np.arange(0, h, cell_h)
         xs = np.arange(0, w, cell_w)
         if ys.size == 0 or xs.size == 0:
@@ -90,5 +93,5 @@ class AsciiEffect(Effect):
         # Vectorized scatter: glyphs[char_idx, local_y, local_x]
         out_gray = self.glyphs[idx_full, local_y, local_x]
         mask = (out_gray > 128)[..., None]
-        out = np.where(mask, self.color, self.bg).astype(np.uint8)
+        out = np.where(mask, self.color, out).astype(np.uint8)
         return out
