@@ -514,6 +514,19 @@ class TabsMixin:
         self.fade_spin_settings.valueChanged.connect(
             lambda v: self._set_fade(float(v), source="settings"))
 
+        lay = section("ASCII Effect")
+        row = QHBoxLayout()
+        row.addWidget(QLabel("Background darkness:"))
+        self.ascii_bg_spin = QSpinBox()
+        self.ascii_bg_spin.setRange(0, 200)
+        self.ascii_bg_spin.setValue(int(self.settings.get("ascii_bg_level", 0)))
+        self.ascii_bg_spin.setToolTip("0 = pure black canvas. Higher = darker grey canvas so your silhouette stands out more.")
+        row.addWidget(self.ascii_bg_spin)
+        row.addStretch(1)
+        lay.addLayout(row)
+        self.ascii_bg_spin.valueChanged.connect(
+            lambda v: self.settings.__setitem__("ascii_bg_level", int(v)) or self._save_settings())
+
         t.addStretch(1)
         return tab
 
@@ -1458,6 +1471,19 @@ class TabsMixin:
         self.chroma_color_btn.clicked.connect(self._pick_chroma_color)
         self.fade_spin_settings.valueChanged.connect(
             lambda v: self._set_fade(float(v), source="settings"))
+
+        lay = section("ASCII Effect")
+        row = QHBoxLayout()
+        row.addWidget(QLabel("Background darkness:"))
+        self.ascii_bg_spin = QSpinBox()
+        self.ascii_bg_spin.setRange(0, 200)
+        self.ascii_bg_spin.setValue(int(self.settings.get("ascii_bg_level", 0)))
+        self.ascii_bg_spin.setToolTip("0 = pure black canvas. Higher = darker grey canvas so your silhouette stands out more.")
+        row.addWidget(self.ascii_bg_spin)
+        row.addStretch(1)
+        lay.addLayout(row)
+        self.ascii_bg_spin.valueChanged.connect(
+            lambda v: self.settings.__setitem__("ascii_bg_level", int(v)) or self._save_settings())
 
         t.addStretch(1)
         return tab

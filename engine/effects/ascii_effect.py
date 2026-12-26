@@ -2,8 +2,9 @@
 
 Pure black-and-white ASCII over the entire camera frame based on brightness.
 Fully vectorized NumPy implementation: builds a glyph atlas once, then uses
-fancy indexing to scatter white characters on a black canvas without per-cell
-Python loops. Dark areas are lightened so dark parts still get white glyphs.
+fancy indexing to scatter white characters on a canvas without per-cell Python
+loops. Background canvas darkness is configurable via ``bg_level`` (0 = pure
+black) so you can darken the background while keeping your silhouette bright.
 """
 
 import cv2
@@ -28,6 +29,9 @@ class AsciiEffect(Effect):
         self.char_scale = CHAR_SCALE
         self.thickness = CHAR_THICKNESS
         self.font = cv2.FONT_HERSHEY_SIMPLEX
+        # Background canvas darkness (0 = pure black, higher = darker grey).
+        # Set from settings via handlers. 0 keeps background as dark as possible.
+        self.bg_level = 0
         # Pre-render each character to a small bitmap atlas (shape: n_chars x cell_h x cell_w)
         cell_w = max(4, self.step_x)
         cell_h = max(4, self.step_y)
@@ -53,11 +57,17 @@ class AsciiEffect(Effect):
 
         gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
 
-        # Lighten dark areas so every cell gets a visible glyph (no pure black).
+        # Lighten dark areas so every cell gets a visible glyph.
         boosted = np.clip(gray.astype(np.float32) * 1.4 + 45, 0, 255).astype(np.uint8)
 
-        # Pure black canvas.
-        out = np.zeros((h, w), dtype=np.uint8)
+        # Background canvas at bg_level darkness.
+        out = np.full((h, w), int(self.bg_level), dtype=np.uint8)
+
+        # Keep the silhouette area bright so your figure stays visible.
+        if person_mask is not None and int(np.count_nonzero(person_mask)) > 0:
+            person_area = person_mask > 64
+            if person_area.any():
+                out[person_area] = min(255, int(self.bg_level) + 110)
 
         ys = np.arange(0, h, cell_h)
         xs = np.arange(0, w, cell_w)

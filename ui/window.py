@@ -350,6 +350,8 @@ class CarpQt(TabsMixin, HandlersMixin, QMainWindow):
             "air_draw_erasing": False,
             "air_draw_last": None,
             "chroma_key_rgb": tuple(self.settings.get("chroma_key_rgb", [0, 255, 0])),
+            # ASCII background darkness: 0 = pure black, higher = darker grey.
+            "ascii_bg_level": int(self.settings.get("ascii_bg_level", 0)),
         }
         self.state["forced_effects"] = GestureForcedEffects(self.state)
         self.forced_effects = self.state["forced_effects"]

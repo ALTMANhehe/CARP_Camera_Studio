@@ -415,6 +415,9 @@ class CarpWorker(QObject):
                     break
 
             effect = loader.instances[effect_name]
+            # Wire per-effect settings from state (e.g. ASCII bg darkness).
+            if effect_name == "ascii":
+                effect.bg_level = int(st.get("ascii_bg_level", 0))
             try:
                 effect_apply = effect.apply
                 try:
