@@ -1338,15 +1338,6 @@ class HandlersMixin:
                 n = max(0, w - slide_px)
                 shifted[:, :n] = splash_s[:, slide_px:slide_px + n]
 
-            # Procedural rings: flatten from circular to horizontal speed lines
-            ring_layer = self._draw_flattening_rings(size, t)
-            ring_mask = ring_layer > 0
-            if ring_mask.any():
-                shifted[ring_mask] = np.maximum(
-                    shifted[ring_mask],
-                    ring_layer[ring_mask][..., None].astype(np.uint8),
-                )
-
             out = np.maximum(out, shifted)
 
         # --- wave edge mask: left=splash, right=camera ---
@@ -1369,49 +1360,6 @@ class HandlersMixin:
             blended = out
 
         preview.setPixmap(self._np_to_pixmap(blended, size))
-
-    def _draw_flattening_rings(self, size, t):
-        """Draw dashed rings that straighten into horizontal speed lines as t goes 0->1.
-
-        t=0: concentric circular dashed rings around center.
-        t=1: flattened into horizontal white dashes shooting left from center.
-        """
-        w, h = size.width(), size.height()
-        cx, cy = w // 2, h // 2
-        layer = np.zeros((h, w), dtype=np.uint8)
-
-        # How much the rings have flattened (0=circle, 1=horizontal line)
-        flatten = min(1.0, t / 0.4)  # fully flat by t=0.4
-
-        num_rings = 5
-        for i in range(num_rings):
-            radius = min(w, h) * (0.10 + i * 0.09)
-            # Vertical radius shrinks as we flatten
-            ry = max(1, int(radius * (1.0 - flatten * 0.92)))
-            rx = max(1, int(radius))
-
-            # Dash pattern around the ellipse
-            num_dashes = 28
-            dash_deg = 10
-            gap_deg = 28
-
-            for d in range(num_dashes):
-                start_angle = d * (dash_deg + gap_deg)
-                if start_angle >= 360:
-                    break
-                end_angle = start_angle + dash_deg
-
-                # As flatten increases, rotate each dash toward horizontal (0/180 deg)
-                target = 0.0 if start_angle < 180 else 180.0
-                cur_start = start_angle + (target - start_angle) * flatten
-                cur_end = end_angle + (target - end_angle) * flatten
-
-                cv2.ellipse(
-                    layer, (cx, cy), (rx, ry), 0,
-                    cur_start, cur_end, 255, 2,
-                )
-
-        return layer
 
     def _scale_to_label(self, frame_bgr: np.ndarray, size) -> np.ndarray:
         """Resize a BGR numpy frame to the label size (keeping aspect, letterbox black)."""
