@@ -1,6 +1,6 @@
 # CARP — Carp Camera Studio
 
-![CARP logo](Pics/carplogo.png)
+<img src="Pics/carplogo.png" alt="CARP logo" width="150">
 
 Cross-platform webcam effects app (PyQt6) for **Linux** and **Windows 11**.
 
