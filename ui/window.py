@@ -301,7 +301,6 @@ class CarpQt(TabsMixin, HandlersMixin, QMainWindow):
             },
             "gesture_gates": {g: _Gate() for g in ("two_hands_chest", "joined_palms", "fingers_forehead")},
             "effect_toggles": {g: False for g in self.gesture_list},
-            "forced_effects": {},
             "background": None,
             "bg_state": "idle",
             "bg_phase_start": 0.0,
@@ -350,6 +349,7 @@ class CarpQt(TabsMixin, HandlersMixin, QMainWindow):
             "air_draw_last": None,
             "chroma_key_rgb": tuple(self.settings.get("chroma_key_rgb", [0, 255, 0])),
         }
+        self.state["forced_effects"] = GestureForcedEffects(self.state)
         self.forced_effects = self.state["forced_effects"]
 
         self.worker = None

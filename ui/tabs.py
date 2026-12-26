@@ -35,6 +35,7 @@ from ui.settings_store import (
     _play_sound_file, _stop_all_sounds,
 )
 from ui.themes import THEMES, _normalize_hex_color, DEFAULT_CUSTOM_COLORS, _contrast_text
+from ui.multi_action import ActionSplit
 
 import sys
 if str(EFFECTS_DIR) not in sys.path:
@@ -1171,7 +1172,9 @@ class TabsMixin:
             effect_cb.setToolTip(f"Effect for {g}")
             effect_cb.currentTextChanged.connect(
                 lambda txt, gg=g: self._set_binding(gg, effect=txt))
-            table.setCellWidget(row, 2, effect_cb)
+            table.setCellWidget(row, 2, ActionSplit(
+                effect_cb, self.bindings.setdefault(g, {}), self.effect_names,
+                lambda txt, gg=g: self._set_binding(gg, effect=txt)))
 
             status_item = QTableWidgetItem("○")
             status_item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)

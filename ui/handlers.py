@@ -89,7 +89,7 @@ class HandlersMixin:
             self._log(f"Effect '{effect_name}' not found")
             return
         key = "transform_png" if effect_name in ("transform_png", "add_png") else effect_name
-        new_state = not self.forced_effects.get(key, False)
+        new_state = not self.forced_effects.manual(key)
         self.forced_effects[key] = new_state
         if key == "transform_png":
             self.forced_effects["add_png"] = new_state
@@ -707,7 +707,7 @@ class HandlersMixin:
                                 return True
 
                     # Text overlay corner handle -> resize text.
-                    if bool(self.forced_effects.get("text_overlay", False)):
+                    if bool(self.forced_effects.manual("text_overlay")):
                         eff = self.loader.instances.get("text_overlay")
                         if eff is not None:
                             for hx0, hy0, hx1, hy1, corner in self.state.get("text_handles", []):
@@ -741,7 +741,7 @@ class HandlersMixin:
                                 return True
 
                 # Add PNG drag (specific PNG by hit test)
-                if bool(self.forced_effects.get("transform_png", False)) or bool(self.forced_effects.get("add_png", False)):
+                if bool(self.forced_effects.manual("transform_png")) or bool(self.forced_effects.manual("add_png")):
                     eff = self._get_add_png_effect()
                     if eff is not None and frame_pt is not None and hasattr(eff, "hit_test"):
                         item_id = eff.hit_test(frame_pt[0], frame_pt[1])
@@ -790,7 +790,7 @@ class HandlersMixin:
                                     else Qt.CursorShape.SizeBDiagCursor)
                             else:
                                 tb = self.state.get("text_bbox")
-                                if (self.forced_effects.get("text_overlay", False)
+                                if (self.forced_effects.manual("text_overlay")
                                         and tb and tb[0] <= fx <= tb[2] and tb[1] <= fy <= tb[3]):
                                     self.preview_label.setCursor(Qt.CursorShape.SizeAllCursor)
                                 else:
@@ -1438,9 +1438,9 @@ class HandlersMixin:
         for name, btn in list(self._toggle_buttons.items()) + getattr(self, "_extra_toggles", []):
             if not _widget_alive(btn):
                 continue
-            on = bool(self.forced_effects.get(name, False))
+            on = bool(self.forced_effects.manual(name))
             if name == "transform_png":
-                on = on or bool(self.forced_effects.get("add_png", False))
+                on = on or bool(self.forced_effects.manual("add_png"))
             btn.setCheckable(True)
             btn.setChecked(on)
             text = f"{self.TOGGLE_LABELS[name]}: {'ON' if on else 'OFF'}"
