@@ -86,6 +86,8 @@ from ui.themes import (
     MONOCHROME_QSS, NOCTALIA_QSS, THEMES, _build_custom_qss, _contrast_text,
     _normalize_hex_color,
 )
+from ui.tabs import _widget_alive, SegSwitch
+from ui.multi_action import GestureForcedEffects
 from pipeline.worker import CarpWorker
 
 
