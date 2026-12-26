@@ -1352,14 +1352,9 @@ class HandlersMixin:
 
             out = np.maximum(out, shifted)
 
-        # --- wave edge mask: left=splash, right=camera ---
+        # --- wave edge mask ---
         y_coords = np.arange(h, dtype=np.float32)
-        if is_stopping:
-            # Edge moves right (0→w): splash covers from right side.
-            base_edge = w * eased
-        else:
-            # Edge moves left (w→0): camera reveals from right side.
-            base_edge = w * (1.0 - eased)
+        base_edge = w * (1.0 - eased)
         wave_amp = 45.0 * np.sin(np.pi * dir_t)
         wave_freq = 0.015
         wave_phase = dir_t * 8.0
@@ -1367,7 +1362,12 @@ class HandlersMixin:
         edge_x = np.clip(edge_x, 0, w)
 
         x_coords = np.arange(w, dtype=np.float32)[None, :]
-        mask = (x_coords < edge_x[:, None]).astype(np.float32)[..., None]
+        if is_stopping:
+            # Splash enters from RIGHT: pixels RIGHT of edge_x are splash.
+            mask = (x_coords > edge_x[:, None]).astype(np.float32)[..., None]
+        else:
+            # Splash exits LEFT: pixels LEFT of edge_x are splash.
+            mask = (x_coords < edge_x[:, None]).astype(np.float32)[..., None]
 
         # --- blend ---
         if cam_s is not None:
