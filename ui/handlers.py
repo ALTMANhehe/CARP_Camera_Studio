@@ -1263,11 +1263,11 @@ class HandlersMixin:
         return True
 
     def _composite_preview(self):
-        """Draw live frame + CARP splash blended by luminance-masked stagger fade.
+        """Wave-slide transition: rings go horizontal, splash slides left with sine-wave edge.
 
-        Preview1.mp4 is used as a stencil: black/dark pixels drop out first so the
-        live camera bleeds through the gaps between the rotating rings; bright
-        pixels (carp, rings, credits) stay opaque longer.
+        When the camera starts, the dashed rings straighten into horizontal speed lines
+        while the carp + black background slide off-screen left, revealing the live
+        webcam through a wavy trailing edge.
         """
         preview = getattr(self, "preview_label", None)
         if not _widget_alive(preview):
@@ -1292,12 +1292,9 @@ class HandlersMixin:
                 ret, vid_frame = cap.read()
             if ret:
                 splash_bgr = vid_frame
-            else:
-                splash_bgr = getattr(self, "_splash_bgr_last", None)
-        else:
+                self._splash_bgr_last = splash_bgr
+        if splash_bgr is None:
             splash_bgr = getattr(self, "_splash_bgr_last", None)
-        if splash_bgr is not None:
-            self._splash_bgr_last = splash_bgr
 
         opacity = getattr(self, "_splash_opacity", 1.0)
         frame_raw = getattr(self, "_frame_raw", None)
@@ -1320,38 +1317,101 @@ class HandlersMixin:
                 preview.setPixmap(pix)
             return
 
-        # --- staggered luminance-masked blend ---
-        # t = 0 → all splash, t = 1 → all camera
+        # --- transition progress (0=splash, 1=camera) ---
         t = 1.0 - opacity
-        if splash_bgr is None:
-            # no video: fall back to flat crossfade
-            out = (frame_raw.astype(np.float32) * (1.0 - opacity)).astype(np.uint8)
-            preview.setPixmap(self._np_to_pixmap(out, size))
-            return
-        if frame_raw is None:
-            # no camera yet: show splash only
-            out = self._scale_to_label(splash_bgr, size)
-            preview.setPixmap(self._np_to_pixmap(out, size))
-            return
+        eased = t * t * (3.0 - 2.0 * t)  # smoothstep
+        w, h = size.width(), size.height()
 
         # Scale both frames to label size
-        splash_s = self._scale_to_label(splash_bgr, size)
-        cam_s = self._scale_to_label(frame_raw, size)
+        splash_s = self._scale_to_label(splash_bgr, size) if splash_bgr is not None else None
+        cam_s = self._scale_to_label(frame_raw, size) if frame_raw is not None else None
 
-        # Luminance of splash (0..1): black=transparent, bright=opaque
-        gray = cv2.cvtColor(splash_s, cv2.COLOR_BGR2GRAY).astype(np.float32) / 255.0
+        # Start with black canvas
+        out = np.zeros((h, w, 3), dtype=np.uint8)
 
-        # Staggered fade:
-        #   0.0s–0.4s: black background drops out first (camera bleeds through gaps)
-        #   0.4s–1.0s: bright rings / fish fade out
-        bg_opacity = np.clip(1.0 - t * 2.0, 0.0, 1.0)
-        fg_opacity = np.clip(1.0 - (t - 0.3) / 0.7, 0.0, 1.0)
-        alpha = np.maximum(bg_opacity, gray * fg_opacity)[..., None]
+        # --- draw splash layer ---
+        if splash_s is not None:
+            # Horizontal slide: shift splash left as transition progresses
+            slide_px = int(eased * w)
+            shifted = np.zeros_like(splash_s)
+            if slide_px < w:
+                n = max(0, w - slide_px)
+                shifted[:, :n] = splash_s[:, slide_px:slide_px + n]
 
-        blended = (splash_s.astype(np.float32) * alpha +
-                   cam_s.astype(np.float32) * (1.0 - alpha)).astype(np.uint8)
+            # Procedural rings: flatten from circular to horizontal speed lines
+            ring_layer = self._draw_flattening_rings(size, t)
+            ring_mask = ring_layer > 0
+            if ring_mask.any():
+                shifted[ring_mask] = np.maximum(
+                    shifted[ring_mask],
+                    ring_layer[ring_mask][..., None].astype(np.uint8),
+                )
+
+            out = np.maximum(out, shifted)
+
+        # --- wave edge mask: left=splash, right=camera ---
+        y_coords = np.arange(h, dtype=np.float32)
+        base_edge = w * (1.0 - eased)
+        wave_amp = 45.0 * np.sin(np.pi * t)
+        wave_freq = 0.015
+        wave_phase = t * 8.0
+        edge_x = base_edge + wave_amp * np.sin(y_coords * wave_freq + wave_phase)
+        edge_x = np.clip(edge_x, 0, w)
+
+        x_coords = np.arange(w, dtype=np.float32)[None, :]
+        mask = (x_coords < edge_x[:, None]).astype(np.float32)[..., None]
+
+        # --- blend ---
+        if cam_s is not None:
+            blended = (out.astype(np.float32) * mask +
+                       cam_s.astype(np.float32) * (1.0 - mask)).astype(np.uint8)
+        else:
+            blended = out
 
         preview.setPixmap(self._np_to_pixmap(blended, size))
+
+    def _draw_flattening_rings(self, size, t):
+        """Draw dashed rings that straighten into horizontal speed lines as t goes 0->1.
+
+        t=0: concentric circular dashed rings around center.
+        t=1: flattened into horizontal white dashes shooting left from center.
+        """
+        w, h = size.width(), size.height()
+        cx, cy = w // 2, h // 2
+        layer = np.zeros((h, w), dtype=np.uint8)
+
+        # How much the rings have flattened (0=circle, 1=horizontal line)
+        flatten = min(1.0, t / 0.4)  # fully flat by t=0.4
+
+        num_rings = 5
+        for i in range(num_rings):
+            radius = min(w, h) * (0.10 + i * 0.09)
+            # Vertical radius shrinks as we flatten
+            ry = max(1, int(radius * (1.0 - flatten * 0.92)))
+            rx = max(1, int(radius))
+
+            # Dash pattern around the ellipse
+            num_dashes = 28
+            dash_deg = 10
+            gap_deg = 28
+
+            for d in range(num_dashes):
+                start_angle = d * (dash_deg + gap_deg)
+                if start_angle >= 360:
+                    break
+                end_angle = start_angle + dash_deg
+
+                # As flatten increases, rotate each dash toward horizontal (0/180 deg)
+                target = 0.0 if start_angle < 180 else 180.0
+                cur_start = start_angle + (target - start_angle) * flatten
+                cur_end = end_angle + (target - end_angle) * flatten
+
+                cv2.ellipse(
+                    layer, (cx, cy), (rx, ry), 0,
+                    cur_start, cur_end, 255, 2,
+                )
+
+        return layer
 
     def _scale_to_label(self, frame_bgr: np.ndarray, size) -> np.ndarray:
         """Resize a BGR numpy frame to the label size (keeping aspect, letterbox black)."""
