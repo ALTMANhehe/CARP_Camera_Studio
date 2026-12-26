@@ -60,14 +60,8 @@ class AsciiEffect(Effect):
         # Lighten dark areas so every cell gets a visible glyph.
         boosted = np.clip(gray.astype(np.float32) * 1.4 + 45, 0, 255).astype(np.uint8)
 
-        # Background canvas at bg_level darkness.
+        # Pure black canvas at bg_level darkness.
         out = np.full((h, w), int(self.bg_level), dtype=np.uint8)
-
-        # Keep the silhouette area bright so your figure stays visible.
-        if person_mask is not None and int(np.count_nonzero(person_mask)) > 0:
-            person_area = person_mask > 64
-            if person_area.any():
-                out[person_area] = min(255, int(self.bg_level) + 110)
 
         ys = np.arange(0, h, cell_h)
         xs = np.arange(0, w, cell_w)

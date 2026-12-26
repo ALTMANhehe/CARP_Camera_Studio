@@ -525,7 +525,7 @@ class TabsMixin:
         row.addStretch(1)
         lay.addLayout(row)
         self.ascii_bg_spin.valueChanged.connect(
-            lambda v: self.settings.__setitem__("ascii_bg_level", int(v)) or self._save_settings())
+            lambda v: self.settings.__setitem__("ascii_bg_level", int(v)) or self.state.__setitem__("ascii_bg_level", int(v)) or self._save_settings())
 
         t.addStretch(1)
         return tab
@@ -1483,7 +1483,7 @@ class TabsMixin:
         row.addStretch(1)
         lay.addLayout(row)
         self.ascii_bg_spin.valueChanged.connect(
-            lambda v: self.settings.__setitem__("ascii_bg_level", int(v)) or self._save_settings())
+            lambda v: self.settings.__setitem__("ascii_bg_level", int(v)) or self.state.__setitem__("ascii_bg_level", int(v)) or self._save_settings())
 
         t.addStretch(1)
         return tab
