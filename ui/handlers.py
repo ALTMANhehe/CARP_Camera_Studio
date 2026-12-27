@@ -707,7 +707,7 @@ class HandlersMixin:
                                 return True
 
                     # Text overlay corner handle -> resize text.
-                    if bool(self.forced_effects.manual("text_overlay")):
+                    if bool(self.forced_effects.get("text_overlay", False)):
                         eff = self.loader.instances.get("text_overlay")
                         if eff is not None:
                             for hx0, hy0, hx1, hy1, corner in self.state.get("text_handles", []):
@@ -741,7 +741,7 @@ class HandlersMixin:
                                 return True
 
                 # Add PNG drag (specific PNG by hit test)
-                if bool(self.forced_effects.manual("transform_png")) or bool(self.forced_effects.manual("add_png")):
+                if bool(self.forced_effects.get("transform_png", False)) or bool(self.forced_effects.get("add_png", False)):
                     eff = self._get_add_png_effect()
                     if eff is not None and frame_pt is not None and hasattr(eff, "hit_test"):
                         item_id = eff.hit_test(frame_pt[0], frame_pt[1])
@@ -790,7 +790,7 @@ class HandlersMixin:
                                     else Qt.CursorShape.SizeBDiagCursor)
                             else:
                                 tb = self.state.get("text_bbox")
-                                if (self.forced_effects.manual("text_overlay")
+                                if (self.forced_effects.get("text_overlay", False)
                                         and tb and tb[0] <= fx <= tb[2] and tb[1] <= fy <= tb[3]):
                                     self.preview_label.setCursor(Qt.CursorShape.SizeAllCursor)
                                 else:
@@ -1263,146 +1263,85 @@ class HandlersMixin:
         return True
 
     def _composite_preview(self):
-        """Wave-slide transition: rings go horizontal, splash slides left with sine-wave edge.
-
-        When the camera starts, the dashed rings straighten into horizontal speed lines
-        while the carp + black background slide off-screen left, revealing the live
-        webcam through a wavy trailing edge.
-        """
+        """Draw live frame + CARP splash blended by _splash_opacity."""
         preview = getattr(self, "preview_label", None)
         if not _widget_alive(preview):
             return
         size = preview.size()
         if size.width() <= 0 or size.height() <= 0:
             return
-
-        # --- read next splash video frame as numpy BGR ---
         if getattr(self, "_splash_cap", None) is None:
-            splash_path = os.path.join(HERE, "assets", "Preview1.mp4")
+            splash_path = os.path.join(HERE, "Pics", "Preview1.mp4")
             cap = cv2.VideoCapture(splash_path) if os.path.exists(splash_path) else None
             self._splash_cap = cap
+            self._splash_cap_size = None
+            self._splash_video_last_time = 0.0
+            self._splash_scaled = None
             self._placeholder_size = None
 
         cap = self._splash_cap
-        splash_bgr = None
+        splash = None
         if cap is not None and cap.isOpened():
+            # read next frame, loop when exhausted
             ret, vid_frame = cap.read()
             if not ret:
                 cap.set(cv2.CAP_PROP_POS_FRAMES, 0)
                 ret, vid_frame = cap.read()
             if ret:
-                splash_bgr = vid_frame
-                self._splash_bgr_last = splash_bgr
-        if splash_bgr is None:
-            splash_bgr = getattr(self, "_splash_bgr_last", None)
+                rgb = cv2.cvtColor(vid_frame, cv2.COLOR_BGR2RGB)
+                h, w = rgb.shape[:2]
+                img = QImage(rgb.data, w, h, w * 3, QImage.Format.Format_RGB888).copy()
+                splash = QPixmap.fromImage(img)
+                self._splash_pixmap = splash
+            else:
+                splash = getattr(self, "_splash_pixmap", QPixmap())
+        else:
+            splash = getattr(self, "_splash_pixmap", QPixmap())
 
         opacity = getattr(self, "_splash_opacity", 1.0)
-        frame_raw = getattr(self, "_frame_raw", None)
+        frame = getattr(self, "_frame_pixmap", None)
 
-        # --- endpoints: pure splash or pure camera ---
+        # Always re-scale the fresh frame
+        cur_size = (size.width(), size.height())
+        self._placeholder_size = cur_size
+        splash_scaled = (splash.scaled(size, Qt.AspectRatioMode.KeepAspectRatio,
+                                       Qt.TransformationMode.SmoothTransformation)
+                         if (splash is not None and not splash.isNull()) else QPixmap())
+        self._splash_scaled = splash_scaled
+
+        has_frame = frame is not None and not frame.isNull()
         if opacity >= 1.0:
-            if splash_bgr is not None:
-                out = self._scale_to_label(splash_bgr, size)
-                preview.setPixmap(self._np_to_pixmap(out, size))
+            if not splash_scaled.isNull():
+                preview.setPixmap(splash_scaled)
             else:
                 preview.setText("")
             return
         if opacity <= 0.0:
-            if frame_raw is not None:
-                out = self._scale_to_label(frame_raw, size)
-                preview.setPixmap(self._np_to_pixmap(out, size))
+            if has_frame:
+                preview.setPixmap(frame)
             else:
-                pix = QPixmap(size)
-                pix.fill(QColor("#0A090A"))
-                preview.setPixmap(pix)
+                out = QPixmap(size)
+                out.fill(QColor("#0A090A"))
+                preview.setPixmap(out)
             return
 
-        # --- transition progress (0=splash, 1=camera) ---
-        t = 1.0 - opacity
-        # dir_t always goes 0→1 regardless of start/stop direction.
-        # On Start: t goes 0→1. On Stop: t goes 1→0, so dir_t = 1-t goes 0→1.
-        is_stopping = bool(getattr(self, "_stop_pending", False))
-        dir_t = t if not is_stopping else (1.0 - t)
-        eased = dir_t * dir_t * (3.0 - 2.0 * dir_t)  # smoothstep
-        w, h = size.width(), size.height()
-
-        # Scale both frames to label size
-        splash_s = self._scale_to_label(splash_bgr, size) if splash_bgr is not None else None
-        cam_s = self._scale_to_label(frame_raw, size) if frame_raw is not None else None
-
-        # Start with black canvas
-        out = np.zeros((h, w, 3), dtype=np.uint8)
-
-        # --- draw splash layer ---
-        if splash_s is not None:
-            shifted = np.zeros_like(splash_s)
-            if is_stopping:
-                # Splash enters from RIGHT: at dir_t=0 it's off-screen right,
-                # at dir_t=1 it's full screen at position 0.
-                slide_px = int((1.0 - eased) * w)
-                if slide_px < w:
-                    n = max(0, w - slide_px)
-                    shifted[:, slide_px:slide_px + n] = splash_s[:, :n]
-            else:
-                # Splash exits LEFT: at dir_t=0 full screen, at dir_t=1 off-screen left.
-                slide_px = int(eased * w)
-                if slide_px < w:
-                    n = max(0, w - slide_px)
-                    shifted[:, :n] = splash_s[:, slide_px:slide_px + n]
-
-            out = np.maximum(out, shifted)
-
-        # --- wave edge mask ---
-        y_coords = np.arange(h, dtype=np.float32)
-        base_edge = w * (1.0 - eased)
-        wave_amp = 45.0 * np.sin(np.pi * dir_t)
-        wave_freq = 0.015
-        wave_phase = dir_t * 8.0
-        edge_x = base_edge + wave_amp * np.sin(y_coords * wave_freq + wave_phase)
-        edge_x = np.clip(edge_x, 0, w)
-
-        x_coords = np.arange(w, dtype=np.float32)[None, :]
-        if is_stopping:
-            # Splash enters from RIGHT: pixels RIGHT of edge_x are splash.
-            mask = (x_coords > edge_x[:, None]).astype(np.float32)[..., None]
-        else:
-            # Splash exits LEFT: pixels LEFT of edge_x are splash.
-            mask = (x_coords < edge_x[:, None]).astype(np.float32)[..., None]
-
-        # --- blend ---
-        if cam_s is not None:
-            blended = (out.astype(np.float32) * mask +
-                       cam_s.astype(np.float32) * (1.0 - mask)).astype(np.uint8)
-        else:
-            blended = out
-
-        preview.setPixmap(self._np_to_pixmap(blended, size))
-
-    def _scale_to_label(self, frame_bgr: np.ndarray, size) -> np.ndarray:
-        """Resize a BGR numpy frame to the label size (keeping aspect, letterbox black)."""
-        h, w = frame_bgr.shape[:2]
-        lw, lh = size.width(), size.height()
-        if h == lh and w == lw:
-            return frame_bgr
-        scale = min(lw / w, lh / h)
-        nw, nh = max(1, int(w * scale)), max(1, int(h * scale))
-        resized = cv2.resize(frame_bgr, (nw, nh), interpolation=cv2.INTER_AREA)
-        canvas = np.zeros((lh, lw, 3), dtype=np.uint8)
-        y0 = (lh - nh) // 2
-        x0 = (lw - nw) // 2
-        canvas[y0:y0 + nh, x0:x0 + nw] = resized
-        return canvas
-
-    def _np_to_pixmap(self, frame_bgr: np.ndarray, size) -> QPixmap:
-        """Convert BGR numpy frame to QPixmap (letterboxed to label size)."""
-        rgb = cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2RGB)
-        h, w = rgb.shape[:2]
-        img = QImage(rgb.data, w, h, w * 3, QImage.Format.Format_RGB888).copy()
-        pix = QPixmap.fromImage(img)
-        if size.width() > 0 and size.height() > 0:
-            pix = pix.scaled(size, Qt.AspectRatioMode.KeepAspectRatio,
-                             Qt.TransformationMode.SmoothTransformation)
-        return pix
+        # True crossfade: result = splash * opacity + frame * (1 - opacity).
+        out = QPixmap(size)
+        out.fill(QColor("#0A090A"))
+        painter = QPainter(out)
+        if not splash_scaled.isNull():
+            painter.setOpacity(opacity)
+            px = (size.width() - splash_scaled.width()) // 2
+            py = (size.height() - splash_scaled.height()) // 2
+            painter.drawPixmap(px, py, splash_scaled)
+        if has_frame:
+            painter.setCompositionMode(QPainter.CompositionMode.CompositionMode_Plus)
+            painter.setOpacity(1.0 - opacity)
+            fx = (size.width() - frame.width()) // 2
+            fy = (size.height() - frame.height()) // 2
+            painter.drawPixmap(fx, fy, frame)
+        painter.end()
+        preview.setPixmap(out)
 
     def _show_preview_placeholder(self):
         """Fade the CARP splash art back in (used at startup and on stop)."""
@@ -1443,7 +1382,6 @@ class HandlersMixin:
                 pix = pix.scaled(label_size, Qt.AspectRatioMode.KeepAspectRatio,
                                  Qt.TransformationMode.SmoothTransformation)
             self._frame_pixmap = pix
-            self._frame_raw = frame_copy
             # Dissolve the splash into the live frame once video is actually flowing,
             # unless we're in the middle of fading it back in before stopping.
             if (not getattr(self, "_stop_pending", False)
