@@ -23,6 +23,17 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 DEFAULT_IMAGE_PATH = os.path.join(HERE, "assets", "substitution_log.png")
 
 
+def _as_bgr(img):
+    """Ensure an overlay image has 3 or 4 channels (grayscale PNG/JPG safe)."""
+    if img is None:
+        return None
+    if img.ndim == 2:
+        return cv2.cvtColor(img, cv2.COLOR_GRAY2BGR)
+    if img.ndim == 3 and img.shape[2] == 1:
+        return cv2.cvtColor(img, cv2.COLOR_GRAY2BGR)
+    return img
+
+
 class FullOverlayEffect(Effect):
     name = "full_overlay"
 
@@ -32,7 +43,7 @@ class FullOverlayEffect(Effect):
         self.active_since = None
         self.inactive_since = time.monotonic()
         if os.path.exists(DEFAULT_IMAGE_PATH):
-            self.overlay_img = cv2.imread(DEFAULT_IMAGE_PATH, cv2.IMREAD_UNCHANGED)
+            self.overlay_img = _as_bgr(cv2.imread(DEFAULT_IMAGE_PATH, cv2.IMREAD_UNCHANGED))
 
     def _alpha_factor(self, active, now):
         if active:
@@ -66,7 +77,7 @@ class FullOverlayEffect(Effect):
         if factor <= 0:
             return frame
 
-        resized = cv2.resize(self.overlay_img, (W, H), interpolation=cv2.INTER_AREA)
+        resized = cv2.resize(_as_bgr(self.overlay_img), (W, H), interpolation=cv2.INTER_AREA)
 
         if resized.shape[2] == 4:
             alpha = (resized[:, :, 3] / 255.0) * factor

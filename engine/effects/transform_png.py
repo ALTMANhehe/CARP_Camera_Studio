@@ -127,6 +127,10 @@ class AddPngEffect(Effect):
             img = cv2.imread(path, cv2.IMREAD_UNCHANGED)
         if img is None:
             return None
+        if img.ndim == 2:
+            img = cv2.cvtColor(img, cv2.COLOR_GRAY2BGR)
+        elif img.ndim == 3 and img.shape[2] == 1:
+            img = cv2.cvtColor(img, cv2.COLOR_GRAY2BGR)
         item = _new_png_item(path=path, img=img)
         with self._lock:
             self.pngs.append(item)
@@ -212,11 +216,12 @@ class AddPngEffect(Effect):
                 item["placement"] = tuple(float(v) for v in placement)
             else:
                 mode = str(item.get("anchor_mode", "auto") or "auto").lower()
-                if mode == "none":
+                if mode == "none" and item.get("_frame_shape"):
                     img = self.get_trimmed(item)
                     if img is not None:
                         # Recompute from the known none-anchor formula (no person mask needed).
-                        item["placement"] = self._compute_placement(item, None, (1, 1), img.shape, alpha=None)
+                        item["placement"] = self._compute_placement(
+                            item, None, item["_frame_shape"], img.shape, alpha=None)
                 else:
                     # Keep current placement during interactive drag; worker will
                     # recompute on next normal capture/anchor change.
@@ -409,6 +414,7 @@ class AddPngEffect(Effect):
         self.anchor_status = item["anchor_status"]
 
     def _capture(self, item, frame, background, person_mask):
+        item["_frame_shape"] = tuple(frame.shape[:2])
         img = self.get_trimmed(item)
         if img is not None and item.get("placement") is None:
             mode = str(item.get("anchor_mode", "auto") or "auto").lower()
@@ -457,6 +463,8 @@ class AddPngEffect(Effect):
         dst_h = max(1, y1 - y0)
         interp = cv2.INTER_AREA if (dst_w * dst_h) < (src_img.shape[0] * src_img.shape[1]) else cv2.INTER_LINEAR
         src = cv2.resize(src_img, (dst_w, dst_h), interpolation=interp)
+        if src.ndim == 2:
+            src = cv2.cvtColor(src, cv2.COLOR_GRAY2BGR)
 
         roi = base[y0:y1, x0:x1].astype(np.float32)
         if src.shape[2] == 4:
