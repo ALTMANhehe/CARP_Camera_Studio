@@ -1,6 +1,6 @@
 # CARP — Carp Camera Studio
 
-[![Version](https://img.shields.io/badge/version-5.1.0-5865F2.svg)](https://github.com/ALTMANhehe/CARP_Camera_Studio)
+[![Version](https://img.shields.io/badge/version-0.0.0-5865F2.svg)](https://github.com/ALTMANhehe/CARP_Camera_Studio)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 [![Stars](https://img.shields.io/github/stars/ALTMANhehe/CARP_Camera_Studio?style=flat&color=yellow)](https://github.com/ALTMANhehe/CARP_Camera_Studio/stargazers)
 
