@@ -65,7 +65,7 @@ def update(state: dict[str, Any], hands: list[Any], frame_shape: tuple[int, ...]
     erasing = False
     pt = None
     mode = str(state.get("air_draw_mode", "draw"))
-    if hands:
+    if hands and len(hands[0]) == 21:
         lm = hands[0]
 
         def xy(i: int) -> tuple[float, float]:

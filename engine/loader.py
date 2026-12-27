@@ -31,6 +31,8 @@ class EffectLoader:
         self.instances.clear()
         if not os.path.isdir(self.effects_dir):
             return []
+        # Pick up effect files added after the app started.
+        importlib.invalidate_caches()
         for fname in sorted(os.listdir(self.effects_dir)):
             if not fname.endswith(".py") or fname in ("__init__.py", "base.py", "effect_base.py"):
                 continue
