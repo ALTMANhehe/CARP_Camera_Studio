@@ -158,6 +158,16 @@ def load_bindings(path: str = GESTURES_FILE) -> dict:
         return _default_bindings()
     if not isinstance(data, dict) or not isinstance(data.get("bindings"), dict):
         return _default_bindings()
+    data["bindings"] = {
+        str(g): (v if isinstance(v, dict) else {})
+        for g, v in data["bindings"].items()
+    }
+    gestures = data.get("gestures")
+    data["gestures"] = ([g for g in gestures if isinstance(g, str)]
+                        if isinstance(gestures, list) else list(BUILT_IN_GESTURES))
+    modes = data.get("trigger_modes")
+    data["trigger_modes"] = ([m for m in modes if isinstance(m, str)]
+                             if isinstance(modes, list) else list(TRIGGER_MODES))
     if data.get("version") != 1:
         data["version"] = 1
     return data
