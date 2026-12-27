@@ -1,22 +1,20 @@
-"""ASCII silhouette effect for Ayecam.
+"""ASCII effect for CARP.
 
-Renders the segmented person as white ASCII characters on a black canvas,
-based on frame brightness. Uses the existing person segmentation mask
-(no extra models).
+Pure black-and-white ASCII over the entire camera frame, rendered from
+brightness. Fully vectorized NumPy (no per-cell Python loops) so it stays
+smooth even at full-frame resolution.
 """
 
 import cv2
 import numpy as np
 
-from engine.effects.base import Effect, mask_alpha
+from engine.effects.base import Effect
 
 ASCII_RAMP = " .:-=+*#%@"
 STEP_X = 5
 STEP_Y = 6
 CHAR_SCALE = 0.28
 CHAR_THICKNESS = 1
-BG_COLOR = (0, 0, 0)
-ASCII_COLOR = (255, 255, 255)
 
 
 class AsciiEffect(Effect):
@@ -28,49 +26,66 @@ class AsciiEffect(Effect):
         self.step_y = STEP_Y
         self.char_scale = CHAR_SCALE
         self.thickness = CHAR_THICKNESS
-        self.color = ASCII_COLOR
-        self.bg = BG_COLOR
         self.font = cv2.FONT_HERSHEY_SIMPLEX
+        # Canvas darkness (0 = pure black). Set from settings at start.
+        self.bg_level = 0
+        # Pre-render each character to a small bitmap atlas for fast blitting.
+        cell_w = max(4, self.step_x)
+        cell_h = max(4, self.step_y)
+        self.cell_w = cell_w
+        self.cell_h = cell_h
+        self.glyphs = np.zeros((len(self.ramp), cell_h, cell_w), dtype=np.uint8)
+        for i, ch in enumerate(self.ramp):
+            bitmap = np.zeros((cell_h, cell_w), dtype=np.uint8)
+            (tw, th), _ = cv2.getTextSize(ch, self.font, self.char_scale, self.thickness)
+            tx = max(0, (cell_w - tw) // 2)
+            ty = max(0, cell_h - max(1, th // 4))
+            cv2.putText(bitmap, ch, (tx, ty), self.font, self.char_scale, 255,
+                        self.thickness, cv2.LINE_AA)
+            self.glyphs[i] = bitmap
 
     def apply(self, frame, background, person_mask, active, dt, raw_frame=None):
         if not active or frame is None:
             return frame
 
         h, w = frame.shape[:2]
-        canvas = np.full((h, w, 3), self.bg, dtype=np.uint8)
+        cell_h = self.cell_h
+        cell_w = self.cell_w
 
-        alpha = mask_alpha(person_mask)
         gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
 
-        ys = np.arange(0, h, self.step_y)
-        xs = np.arange(0, w, self.step_x)
+        # Pure black canvas at bg_level darkness.
+        out = np.full((h, w), int(self.bg_level), dtype=np.uint8)
+
+        ys = np.arange(0, h, cell_h)
+        xs = np.arange(0, w, cell_w)
         if ys.size == 0 or xs.size == 0:
-            return canvas
+            return np.stack([out, out, out], axis=2)
         grid_y, grid_x = np.meshgrid(ys, xs, indexing="ij")
 
-        if alpha is not None:
-            visible = alpha[grid_y, grid_x] > 0.5
-        else:
-            # No segmentation mask available: fall back to full-frame ASCII.
-            visible = np.ones(grid_y.shape, dtype=bool)
-
-        if not visible.any():
-            return canvas
-
+        # Pick a glyph per cell from brightness.
         brightness = gray[grid_y, grid_x].astype(np.float32)
         n = len(self.ramp)
-        idx = (brightness * (n / 256.0)).astype(np.int32)
-        np.clip(idx, 0, n - 1, out=idx)
+        idx_grid = (brightness * (n / 256.0)).astype(np.int32)
+        np.clip(idx_grid, 0, n - 1, out=idx_grid)
 
-        px = grid_x[visible]
-        py = grid_y[visible]
-        ci = idx[visible]
+        # Repeat each cell's char index across its cell_h x cell_w block.
+        idx_full = np.repeat(np.repeat(idx_grid, cell_h, axis=0), cell_w, axis=1)
+        if idx_full.shape[0] > h:
+            idx_full = idx_full[:h, :]
+        if idx_full.shape[1] > w:
+            idx_full = idx_full[:, :w]
+        if idx_full.shape[0] < h:
+            idx_full = np.pad(idx_full, ((0, h - idx_full.shape[0]), (0, 0)))
+        if idx_full.shape[1] < w:
+            idx_full = np.pad(idx_full, ((0, 0), (0, w - idx_full.shape[1])))
 
-        for x, y, i in zip(px.tolist(), py.tolist(), ci.tolist()):
-            ch = self.ramp[i]
-            if ch == " ":
-                continue
-            cv2.putText(canvas, ch, (int(x), int(y)), self.font,
-                        self.char_scale, self.color, self.thickness, cv2.LINE_AA)
+        # Within-cell coordinates for each output pixel.
+        Y, X = np.indices((h, w))
+        local_y = Y % cell_h
+        local_x = X % cell_w
 
-        return canvas
+        # Vectorized scatter: glyphs[char_idx, local_y, local_x]
+        out_gray = self.glyphs[idx_full, local_y, local_x]
+        out = np.where(out_gray > 128, 255, out).astype(np.uint8)
+        return np.stack([out, out, out], axis=2)
