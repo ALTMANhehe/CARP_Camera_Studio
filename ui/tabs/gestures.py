@@ -6,6 +6,7 @@ from PyQt6.QtWidgets import (
     QTableWidgetItem, QComboBox, QSizePolicy,
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
     QTableWidget, QFrame, QGridLayout, QCheckBox, QButtonGroup, QStackedWidget,
+    QScrollArea,
     QSpinBox, QColorDialog, QHeaderView,
 )
 from PyQt6.QtCore import Qt
@@ -63,8 +64,6 @@ class GesturesTabMixin:
         switch.setFixedHeight(36)
         for i in range(switch.layout().count()):
             switch.layout().itemAt(i).widget().setFixedHeight(32)
-        switch.setStyleSheet(
-            "QFrame#seg { border-radius: 18px; } QPushButton { border-radius: 16px; }")
 
     def _og_build_gestures_tab(self):
         tab = QWidget()
@@ -115,8 +114,6 @@ class GesturesTabMixin:
         self.gesture_views.addWidget(self.gesture_table)
         grid_page = _GesturePanel(self._arrange_gesture_cards)
         grid_page.setObjectName("gpanel")
-        grid_page.setStyleSheet(
-            "QFrame#gpanel { background: #1D1C1D; border: none; border-radius: 28px; }")
         page_lay = QVBoxLayout(grid_page)
         page_lay.setContentsMargins(10, 6, 10, 8)
         self.gesture_grid = QGridLayout()
@@ -124,7 +121,15 @@ class GesturesTabMixin:
         self.gesture_grid.setVerticalSpacing(4)
         page_lay.addLayout(self.gesture_grid)
         page_lay.addStretch(1)
-        self.gesture_views.addWidget(grid_page)
+        # Let the card grid scroll inside the panel instead of spilling past
+        # the bottom of a short Hand Gestures tab.
+        grid_scroll = QScrollArea()
+        grid_scroll.setObjectName("ggridScroll")
+        grid_scroll.setWidgetResizable(True)
+        grid_scroll.setFrameShape(QFrame.Shape.NoFrame)
+        grid_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        grid_scroll.setWidget(grid_page)
+        self.gesture_views.addWidget(grid_scroll)
         side.addWidget(self.gesture_views, 1)
 
         list_btn, grid_btn = QPushButton("List"), QPushButton("Grid")
@@ -239,10 +244,8 @@ class GesturesTabMixin:
         if card.property("active") == active:
             return
         card.setProperty("active", active)
-        background, border = ("#1E3328", "#2C5440") if active else ("transparent", "transparent")
-        card.setStyleSheet(
-            f"QFrame#gcard {{ background: {background}; border: 1px solid {border}; "
-            "border-radius: 22px; }")
+        card.style().unpolish(card)
+        card.style().polish(card)
 
     def _set_binding(self, gesture, effect=None, mode=None):
         b = self.bindings.setdefault(gesture, {})
@@ -472,8 +475,9 @@ class GesturesTabMixin:
         except Exception:
             r, g, b = 255, 255, 255
         if hasattr(self, "air_draw_color_btn"):
+            self.air_draw_color_btn.setObjectName("colorSwatch")
             self.air_draw_color_btn.setStyleSheet(
-                f"background-color: rgb({r},{g},{b}); border: 1px solid #666; border-radius: 3px;")
+                f"background-color: rgb({r},{g},{b});")
 
     def _on_air_draw_color_picked(self):
         rgb = self.settings.get("air_draw_color", (255, 255, 255))
@@ -637,14 +641,27 @@ class GesturesTabMixin:
 
     def _arrange_gesture_cards(self, width: int):
         cards = list(getattr(self, "_gesture_cards", {}).values())
-        columns = max(2, min(7, width // 150))
-        if not cards or columns == getattr(self, "_gesture_columns", 0):
+        grid = getattr(self, "gesture_grid", None)
+        if grid is None:
             return
-        self._gesture_columns = columns
-        grid = self.gesture_grid
-        while grid.count():
-            grid.takeAt(0)
-        for c in range(8):
-            grid.setColumnStretch(c, 1 if c < columns else 0)
-        for n, card in enumerate(cards):
-            grid.addWidget(card, n // columns, n % columns)
+        card_min_w = max((c.minimumSizeHint().width() for c in cards), default=187)
+        spacing = grid.horizontalSpacing()
+        available = max(0, width - 20)  # grid_page left/right margins
+        columns = max(1, min(7, 1 + (available - card_min_w) // (card_min_w + spacing)))
+        if cards and columns != getattr(self, "_gesture_columns", 0):
+            self._gesture_columns = columns
+            while grid.count():
+                grid.takeAt(0)
+            for c in range(8):
+                grid.setColumnStretch(c, 1 if c < columns else 0)
+            for n, card in enumerate(cards):
+                grid.addWidget(card, n // columns, n % columns)
+        # Keep the grid's natural height so its scroll area shows a scrollbar
+        # instead of clipping the last row when the panel is short.
+        page = grid.parentWidget()
+        if page is not None and cards:
+            rows = (len(cards) + columns - 1) // columns
+            card_h = max(c.minimumSizeHint().height() for c in cards)
+            need_h = (rows * card_h + max(0, rows - 1) * grid.verticalSpacing()
+                      + 14)  # page_lay top/bottom margins
+            page.setMinimumHeight(need_h)

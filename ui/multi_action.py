@@ -76,19 +76,14 @@ class ActionSplit(QWidget):
         row = QHBoxLayout(self)
         row.setContentsMargins(0, 0, 0, 0)
         row.setSpacing(1)
-        combo.setStyleSheet(
-            "QComboBox { border-top-right-radius: 0; border-bottom-right-radius: 0; }")
+        combo.setObjectName("actionCombo")
         combo.setMinimumWidth(130)
         row.addWidget(combo, 1)
 
         self.plus = QToolButton()
+        self.plus.setObjectName("actionPlus")
         self.plus.setFixedSize(QSize(34, 28))
         self.plus.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.plus.setStyleSheet(
-            "QToolButton { background: #59585A; color: #FFFFFF; border: none;"
-            " padding: 0; font-size: 15px; font-weight: bold;"
-            " border-top-right-radius: 13px; border-bottom-right-radius: 13px; }"
-            "QToolButton:hover, QToolButton:focus { background: #838283; }")
         self.plus.clicked.connect(self._open_menu)
         row.addWidget(self.plus)
 

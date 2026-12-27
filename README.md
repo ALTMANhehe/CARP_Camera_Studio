@@ -81,7 +81,7 @@ pip install -r requirements.txt
 python3 app/main.py
 ```
 
-See [`docs/SETUP.md`](docs/SETUP.md) for setup details and [`STRUCTURE.md`](STRUCTURE.md) for the code layout/ownership map.
+See [`docs/SETUP.md`](docs/SETUP.md) for setup details, [`STRUCTURE.md`](STRUCTURE.md) for the code layout/ownership map, and [`function.md`](function.md) for a reference of all functions and what they do.
 
 Window size/position is remembered between runs. Screenshots are saved to `screenshots/`.
 

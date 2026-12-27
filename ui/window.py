@@ -31,8 +31,8 @@ from engine.gestures import (
     load_bindings, _Gate,
 )
 from ui.themes import (
-    MONOCHROME_QSS,
-    _contrast_text,
+    _active_palette,
+    theme_qss,
 )
 from ui.settings_store import SETTINGS_FILE, _load_settings
 from ui.sound_player import _prune_sound_procs, _stop_all_sounds
@@ -45,6 +45,34 @@ from ui.tabs.overlays import OverlaysTabMixin
 from ui.tabs.sounds import SoundsTabMixin
 from ui.tabs.settings import SettingsTabMixin
 from ui.tabs.debug import DebugTabMixin
+
+
+class _CornerLogo(QLabel):
+    """Small CARP mark floating over the bottom-right corner of the window."""
+
+    def __init__(self, parent, pixmap: QPixmap, margin: int = 4):
+        super().__init__(parent)
+        self._margin = margin
+        self.setPixmap(pixmap)
+        self.setFixedSize(pixmap.size())
+        self.setObjectName("cornerLogo")
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
+        parent.installEventFilter(self)
+        self._reposition()
+
+    def eventFilter(self, obj, event):
+        if obj is self.parent() and event.type() == QEvent.Type.Resize:
+            self._reposition()
+        return super().eventFilter(obj, event)
+
+    def _reposition(self):
+        parent = self.parent()
+        if parent is None:
+            return
+        self.move(parent.width() - self.width() - self._margin,
+                  parent.height() - self.height() - self._margin)
+        self.raise_()
 
 
 class CarpQt(SplashPreviewMixin, EffectsTabMixin, GesturesTabMixin, OverlaysTabMixin, SoundsTabMixin, SettingsTabMixin, DebugTabMixin, QMainWindow):
@@ -296,7 +324,7 @@ class CarpQt(SplashPreviewMixin, EffectsTabMixin, GesturesTabMixin, OverlaysTabM
         self._poll_timer.timeout.connect(self._poll_ui)
         self._poll_timer.start(33)
 
-        self._apply_theme(str(self.settings.get("theme", "Monochrome")))
+        self._apply_theme(str(self.settings.get("theme", "Default")))
         self._refresh_image_previews()
         self._sync_add_png_controls_from_selection()
         self._log("Ready. Pick a camera and press Start.")
@@ -386,16 +414,8 @@ class CarpQt(SplashPreviewMixin, EffectsTabMixin, GesturesTabMixin, OverlaysTabM
 
     def _button_icon_colors(self):
         """(normal, checked) icon colors for the active theme."""
-        name = str(self.settings.get("theme", "Graphite"))
-        if name == "Custom":
-            c = self._custom_theme_colors()
-            return c["text"], _contrast_text(c["accent"])
-        return {
-            "Graphite": ("#D6D5D6", "#0A090A"),
-            "Noctalia": ("#c9d1d9", "#ffffff"),
-            "Christmas Dark": ("#f2e9e4", "#f7fff9"),
-            "Blue": ("#e6f0ff", "#07111f"),
-        }.get(name, ("#e0e0e0", "#111114"))
+        c = _active_palette()
+        return c["text"], c["accent_text"]
 
     def _set_button_icon(self, btn, icon_name=None):
         if icon_name is None:
@@ -482,13 +502,10 @@ class CarpQt(SplashPreviewMixin, EffectsTabMixin, GesturesTabMixin, OverlaysTabM
         left_layout = QVBoxLayout(left)
         left_layout.setContentsMargins(0, 0, 0, 0)
         self.preview_label = QLabel("Preview")
+        self.preview_label.setObjectName("previewLabel")
         self.preview_label.setMinimumSize(320, 220)
         self.preview_label.setSizePolicy(free, free)
         self.preview_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.preview_label.setStyleSheet(
-            "background-color: #0A090A; color: #838283; "
-            "border: 1px solid #302E31;"
-        )
         self.preview_label.setScaledContents(False)
         self.preview_label.setMouseTracking(True)
         self.preview_label.installEventFilter(self)
@@ -525,6 +542,17 @@ class CarpQt(SplashPreviewMixin, EffectsTabMixin, GesturesTabMixin, OverlaysTabM
         self._og_add_tab(self._og_build_api_tab(), "Debug")
         self._two_column_buttons(central)
         self._center_bottom_tabs()
+        self._add_corner_logo()
+
+    def _add_corner_logo(self):
+        """Small CARP mark floating over the bottom-right corner of the app."""
+        pix = QPixmap(str(Path(HERE) / "assets" / "carp-white.png"))
+        if pix.isNull():
+            return
+        pix = pix.scaled(22, 22, Qt.AspectRatioMode.KeepAspectRatio,
+                         Qt.TransformationMode.SmoothTransformation)
+        self.statusBar().hide()  # no separate panel at the bottom
+        self._corner_logo = _CornerLogo(self.centralWidget(), pix, margin=4)
 
     def _make_splitter(self, orientation, first, second):
         """Two panels with a handle between them that the user can drag."""
@@ -1222,7 +1250,7 @@ class CarpQt(SplashPreviewMixin, EffectsTabMixin, GesturesTabMixin, OverlaysTabM
 def main():
     """Start the app (called by app/main.py)."""
     app = QApplication(sys.argv)
-    app.setStyleSheet(MONOCHROME_QSS)
+    app.setStyleSheet(theme_qss("Default"))
     win = CarpQt()
     win.show()
     sys.exit(app.exec())

@@ -14,7 +14,7 @@ from PyQt6.QtWidgets import (
     QSizePolicy,
 )
 from PyQt6.QtGui import (
-    QColor,
+    QColor, QFont,
 )
 from PyQt6.QtCore import Qt, QByteArray
 
@@ -25,11 +25,10 @@ from engine.gestures import (
     save_bindings, _Gate,
 )
 from ui.themes import (
-    CLASSIC_QSS_PATCH, DEFAULT_CUSTOM_COLORS, MONOCHROME_QSS, THEMES,
-    _build_custom_qss, _contrast_text, _normalize_hex_color,
+    DEFAULT_CUSTOM_COLORS, THEMES,
+    _contrast_text, _resolved_colors, theme_qss,
 )
 from ui.settings_store import PRESETS_FILE, _load_settings
-from ui.common import PANEL_QSS
 
 
 class SettingsTabMixin:
@@ -46,29 +45,43 @@ class SettingsTabMixin:
             pass
         self.resize(1280, 800)
 
-    def _custom_theme_colors(self):
-        raw = self.settings.get("custom_theme")
+    def _theme_colors(self):
+        """Shared color overrides (empty means each theme's own defaults)."""
+        raw = self.settings.get("theme_colors")
         if not isinstance(raw, dict):
             raw = {}
-        return {k: _normalize_hex_color(raw.get(k), v) for k, v in DEFAULT_CUSTOM_COLORS.items()}
+        colors = {}
+        for key in DEFAULT_CUSTOM_COLORS:
+            val = raw.get(key)
+            if val:
+                try:
+                    col = QColor(str(val))
+                    if col.isValid():
+                        colors[key] = col.name()
+                except Exception:
+                    pass
+        return colors
 
     def _theme_qss_for(self, name: str) -> str:
-        if name == "Custom":
-            return _build_custom_qss(self._custom_theme_colors())
-        return THEMES.get(name, MONOCHROME_QSS) or MONOCHROME_QSS
+        return theme_qss(name, self._theme_colors())
 
     def _apply_theme(self, name: str):
         qss = self._theme_qss_for(name)
-        # Classic-only UI
-        qss = qss + CLASSIC_QSS_PATCH + PANEL_QSS
         app = QApplication.instance()
         if app is not None:
+            # Subtle spaced-out type for the lo-fi monochrome aesthetic.
+            font = QFont("DejaVu Sans", 10)
+            font.setLetterSpacing(
+                QFont.SpacingType.AbsoluteSpacing,
+                0.6 if name == "Default" else 0.0,
+            )
+            app.setFont(font)
             app.setStyleSheet(qss)
         self._theme_qss = qss
         if hasattr(self, "tabs"):
             self.tabs.tabBar().update()
-        if hasattr(self, "_sync_custom_theme_controls"):
-            self._sync_custom_theme_controls()
+        if hasattr(self, "_sync_theme_color_controls"):
+            self._sync_theme_color_controls()
         self._apply_button_icons()
 
     def _og_build_settings_tab(self):
@@ -93,33 +106,34 @@ class SettingsTabMixin:
         row.addWidget(QLabel("Theme:"))
         self.theme_combo = QComboBox()
         self.theme_combo.addItems(list(THEMES.keys()))
-        self.theme_combo.setCurrentText(str(self.settings.get("theme", "Monochrome")))
+        self.theme_combo.setCurrentText(str(self.settings.get("theme", "Default")))
         row.addWidget(self.theme_combo, 1)
         lay.addLayout(row)
-        self.custom_theme_box = QFrame()
-        custom_lay = QVBoxLayout(self.custom_theme_box)
-        custom_lay.setContentsMargins(10, 6, 10, 6)
-        custom_lay.setSpacing(4)
-        custom_lay.addWidget(QLabel("Custom colors"))
-        self._custom_color_buttons = {}
+        self.theme_colors_box = QFrame()
+        colors_lay = QVBoxLayout(self.theme_colors_box)
+        colors_lay.setContentsMargins(10, 6, 10, 6)
+        colors_lay.setSpacing(4)
+        colors_lay.addWidget(QLabel("Colors"))
+        self._color_buttons = {}
         for key, label in (("bg", "Background"), ("surface", "Panel / Surface"),
                            ("text", "Text"), ("accent", "Accent / Selection"),
                            ("border", "Border")):
             crow = QHBoxLayout()
             crow.addWidget(QLabel(label + ":"))
             btn = QPushButton()
-            btn.clicked.connect(lambda _c=False, k=key: self._pick_custom_theme_color(k))
+            btn.setObjectName("colorSwatch")
+            btn.clicked.connect(lambda _c=False, k=key: self._pick_theme_color(k))
             crow.addWidget(btn, 1)
-            custom_lay.addLayout(crow)
-            self._custom_color_buttons[key] = btn
+            colors_lay.addLayout(crow)
+            self._color_buttons[key] = btn
         reset_row = QHBoxLayout()
-        reset_btn = QPushButton("Reset custom colors")
-        reset_btn.clicked.connect(self._reset_custom_theme_colors)
+        reset_btn = QPushButton("Reset to theme colors")
+        reset_btn.clicked.connect(self._reset_theme_colors)
         reset_row.addWidget(reset_btn)
         reset_row.addStretch(1)
-        custom_lay.addLayout(reset_row)
-        lay.addWidget(self.custom_theme_box)
-        self._sync_custom_theme_controls()
+        colors_lay.addLayout(reset_row)
+        lay.addWidget(self.theme_colors_box)
+        self._sync_theme_color_controls()
 
         lay = section("Camera / Output (applies on next Start)")
         row = QHBoxLayout()
@@ -211,47 +225,40 @@ class SettingsTabMixin:
         rgb = self.settings.get("chroma_key_rgb", [0, 255, 0])
         hexcol = "#{:02x}{:02x}{:02x}".format(*[int(c) for c in rgb])
         self.chroma_color_btn.setText(f"Key color: {hexcol}")
+        self.chroma_color_btn.setObjectName("colorSwatch")
         self.chroma_color_btn.setStyleSheet(
-            f"background-color: {hexcol}; color: #000; border: 1px solid #888;")
+            f"background-color: {hexcol}; color: #000;")
 
-    def _sync_custom_theme_controls(self):
-        box = getattr(self, "custom_theme_box", None)
-        if box is not None:
-            box.setVisible(str(self.settings.get("theme", "Monochrome")) == "Custom")
-        colors = self._custom_theme_colors()
-        for key, btn in getattr(self, "_custom_color_buttons", {}).items():
+    def _sync_theme_color_controls(self):
+        name = str(self.settings.get("theme", "Default"))
+        colors = _resolved_colors(name, self._theme_colors())
+        for key, btn in getattr(self, "_color_buttons", {}).items():
             if btn is None:
                 continue
             col = colors.get(key, DEFAULT_CUSTOM_COLORS.get(key, "#ffffff"))
             btn.setText(col)
-            text_col = _contrast_text(col)
-            btn.setStyleSheet(f"background-color: {col}; color: {text_col}; border: 1px solid #888; padding: 4px 8px;")
+            btn.setStyleSheet(
+                f"background-color: {col}; color: {_contrast_text(col)};")
 
-    def _pick_custom_theme_color(self, key):
-        colors = self._custom_theme_colors()
-        cur = QColor(colors.get(key, DEFAULT_CUSTOM_COLORS.get(key, "#ffffff")))
+    def _pick_theme_color(self, key):
+        name = str(self.settings.get("theme", "Default"))
+        colors = self._theme_colors()
+        cur = QColor(_resolved_colors(name, colors).get(
+            key, DEFAULT_CUSTOM_COLORS.get(key, "#ffffff")))
         chosen = QColorDialog.getColor(cur, self, f"Pick {key} color")
         if not chosen.isValid():
             return
         colors[key] = chosen.name()
-        self.settings["custom_theme"] = colors
+        self.settings["theme_colors"] = colors
         self._save_settings()
-        if str(self.settings.get("theme")) != "Custom":
-            self.settings["theme"] = "Custom"
-            if hasattr(self, "theme_combo"):
-                idx = self.theme_combo.findText("Custom")
-                if idx >= 0:
-                    self.theme_combo.blockSignals(True)
-                    self.theme_combo.setCurrentIndex(idx)
-                    self.theme_combo.blockSignals(False)
-        self._apply_theme("Custom")
-        self._log(f"Custom theme {key} set to {chosen.name()}")
+        self._apply_theme(name)
+        self._log(f"Theme {key} color set to {chosen.name()}")
 
-    def _reset_custom_theme_colors(self):
-        self.settings["custom_theme"] = dict(DEFAULT_CUSTOM_COLORS)
+    def _reset_theme_colors(self):
+        self.settings["theme_colors"] = {}
         self._save_settings()
-        self._apply_theme(str(self.settings.get("theme", "Monochrome")))
-        self._log("Custom theme colors reset")
+        self._apply_theme(str(self.settings.get("theme", "Default")))
+        self._log("Theme colors reset to theme defaults")
 
     def _on_theme_changed(self, name):
         self.settings["theme"] = name
@@ -591,7 +598,7 @@ class SettingsTabMixin:
                 self.settings.get("chroma_key_rgb", [0, 255, 0]))
             self._preview_mirrored = bool(self.settings.get("preview_mirrored", False))
 
-            self._apply_theme(str(self.settings.get("theme", "Monochrome")))
+            self._apply_theme(str(self.settings.get("theme", "Default")))
             self._restore_add_pngs_from_settings()
             self._restore_text_overlay_from_settings()
 
@@ -683,7 +690,7 @@ class SettingsTabMixin:
             widget.blockSignals(False)
 
         set_value(getattr(self, "theme_combo", None),
-                  str(self.settings.get("theme", "Monochrome")), "setCurrentText")
+                  str(self.settings.get("theme", "Default")), "setCurrentText")
         # UI mode combo is easy to miss here, but I left it alone for now.
         wh = (int(self.settings.get("width", 640)),
               int(self.settings.get("height", 480)))
@@ -746,6 +753,7 @@ class SettingsTabMixin:
         color_btn = getattr(self, "text_overlay_color_btn", None)
         if color_btn is not None:
             r, g, b = self.text_overlay_color
+            color_btn.setObjectName("colorSwatch")
             color_btn.setStyleSheet(
                 f"background-color: rgb({r},{g},{b});")
         if hasattr(self, "text_overlay_font_combo"):
