@@ -1,0 +1,58 @@
+{
+  "theme": "Graphite",
+  "custom_theme": {
+    "bg": "#131214",
+    "surface": "#262527",
+    "text": "#D6D5D6",
+    "accent": "#ACABAD",
+    "border": "#302E31"
+  },
+  "width": 640,
+  "height": 480,
+  "fps": 30,
+  "camera_index": 0,
+  "vcam_device": "OBS Virtual Camera",
+  "selector_mode": "preview",
+  "chroma_similarity": 0.35,
+  "gestures_enabled": false,
+  "air_draw_enabled": false,
+  "air_draw_mode": "draw",
+  "air_draw_color": [
+    255,
+    255,
+    255
+  ],
+  "air_draw_thickness": 4,
+  "chroma_key_rgb": [
+    0,
+    255,
+    0
+  ],
+  "fade_seconds": 1.0,
+  "transform_fade_seconds": 0.45,
+  "add_png_fade_seconds": 0.45,
+  "transform_size_percent": 100,
+  "transform_anchor_mode": "auto",
+  "transform_offset_x": 0,
+  "transform_offset_y": 0,
+  "add_pngs": [],
+  "gesture_view": "list",
+  "extensions": [],
+  "uploads": [],
+  "window_geometry": null,
+  "preview_mirrored": false,
+  "text_overlay_text": "",
+  "text_overlay_size": 32,
+  "text_overlay_color": [
+    255,
+    255,
+    255
+  ],
+  "text_overlay_font": "",
+  "text_overlay_bold": false,
+  "text_overlay_italic": false,
+  "text_overlay_shadow": false,
+  "text_overlay_align": "left",
+  "text_overlay_pos_x": 0,
+  "text_overlay_pos_y": 0
+}
