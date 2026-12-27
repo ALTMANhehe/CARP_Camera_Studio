@@ -106,18 +106,13 @@ def start_http_api_server(qt):
                     self.send_response(204)
                     self.end_headers()
                 elif path == "/api/status":
-                    with qt.state["lock"]:
-                        st = qt.state
-                        active = [n for n, on in st["effect_toggles"].items() if on]
-                        running = st["running"]
-                        cam = st["camera_index"]
-                        selector = st.get("selector_mode", "preview")
+                    active = [n for n in qt.effect_names if qt.forced_effects.get(n)]
                     self._send_json(200, {
                         "status": "ok",
-                        "running": running,
-                        "camera": cam,
+                        "running": bool(qt._running),
+                        "camera": qt.state.get("camera_index"),
                         "vcam_device": qt.settings.get("vcam_device", "/dev/video10"),
-                        "selector_mode": selector,
+                        "selector_mode": qt.state.get("selector_mode", "preview"),
                         "active_effects": active,
                         "effects": qt.effect_names,
                         "sounds": sorted(qt.sounds.keys()),
@@ -146,22 +141,23 @@ def start_http_api_server(qt):
                     if name not in qt.effect_names:
                         self._send_json(404, {"error": f"unknown effect: {name}"})
                         return
-                    with qt.state["lock"]:
-                        if action == "on":
-                            qt.state["effect_toggles"][name] = True
-                            qt.state["gesture_state"][name]["pressed"] = True
-                        elif action == "off":
-                            qt.state["effect_toggles"][name] = False
-                            qt.state["gesture_state"][name]["pressed"] = False
-                        elif action == "toggle":
-                            cur = bool(qt.state["effect_toggles"].get(name, False))
-                            qt.state["effect_toggles"][name] = not cur
-                            qt.state["gesture_state"][name]["pressed"] = not cur
-                        else:
-                            self._send_json(400, {"error": "action must be on|off|toggle"})
-                            return
-                        val = bool(qt.state["effect_toggles"].get(name, False))
-                    self._send_json(200, {"ok": True, "effect": name, "active": val})
+                    key = "transform_png" if name in ("add_png", "transform_png") else name
+                    if action == "on":
+                        new_state = True
+                    elif action == "off":
+                        new_state = False
+                    elif action == "toggle":
+                        new_state = not qt.forced_effects.manual(key)
+                    else:
+                        self._send_json(400, {"error": "action must be on|off|toggle"})
+                        return
+                    qt.forced_effects[key] = new_state
+                    if key == "transform_png":
+                        qt.forced_effects["add_png"] = new_state
+                    self._send_json(200, {
+                        "ok": True, "effect": name,
+                        "active": bool(qt.forced_effects.manual(key)),
+                    })
                 elif path == "/api/sound":
                     n = int(self.headers.get("Content-Length", 0) or 0)
                     raw = self.rfile.read(n) if n else b"{}"
@@ -173,11 +169,11 @@ def start_http_api_server(qt):
                     if not name:
                         self._send_json(400, {"error": "missing 'name'"})
                         return
-                    ok = qt.play_sound(name)
-                    if ok:
-                        self._send_json(200, {"ok": True, "sound": name})
-                    else:
+                    if name not in qt.sounds:
                         self._send_json(404, {"error": f"sound not found: {name}"})
+                        return
+                    qt._play_sound_by_name(name)
+                    self._send_json(200, {"ok": True, "sound": name})
                 else:
                     self._send_json(404, {"error": "not found", "path": path})
             except Exception as exc:
