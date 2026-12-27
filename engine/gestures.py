@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import sys
 
 import numpy as np
 
@@ -136,24 +137,47 @@ def joined_palms(hands, width: int, height: int) -> bool:
     return np.linalg.norm(palm0 - palm1) < 40
 
 
+def _default_bindings() -> dict:
+    return {
+        "version": 1,
+        "bindings": {g: {"effect": "(None)", "mode": "hold"} for g in BUILT_IN_GESTURES},
+        "gestures": list(BUILT_IN_GESTURES),
+        "trigger_modes": list(TRIGGER_MODES),
+    }
+
+
 def load_bindings(path: str = GESTURES_FILE) -> dict:
     if not os.path.exists(path):
-        return {
-            "version": 1,
-            "bindings": {g: {"effect": "(None)", "mode": "hold"} for g in BUILT_IN_GESTURES},
-            "gestures": list(BUILT_IN_GESTURES),
-            "trigger_modes": list(TRIGGER_MODES),
-        }
-    with open(path, "r", encoding="utf-8") as f:
-        data = json.load(f)
+        return _default_bindings()
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            data = json.load(f)
+    except (OSError, ValueError, UnicodeDecodeError) as exc:
+        print(f"[CARP] ignoring unreadable gesture bindings {path}: {exc}",
+              file=sys.stderr)
+        return _default_bindings()
+    if not isinstance(data, dict) or not isinstance(data.get("bindings"), dict):
+        return _default_bindings()
+    data["bindings"] = {
+        str(g): (v if isinstance(v, dict) else {})
+        for g, v in data["bindings"].items()
+    }
+    gestures = data.get("gestures")
+    data["gestures"] = ([g for g in gestures if isinstance(g, str)]
+                        if isinstance(gestures, list) else list(BUILT_IN_GESTURES))
+    modes = data.get("trigger_modes")
+    data["trigger_modes"] = ([m for m in modes if isinstance(m, str)]
+                             if isinstance(modes, list) else list(TRIGGER_MODES))
     if data.get("version") != 1:
         data["version"] = 1
     return data
 
 
 def save_bindings(data: dict, path: str = GESTURES_FILE):
-    with open(path, "w", encoding="utf-8") as f:
+    tmp = f"{path}.tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
         json.dump(data, f, indent=2)
+    os.replace(tmp, path)
 
 
 class _Gate:

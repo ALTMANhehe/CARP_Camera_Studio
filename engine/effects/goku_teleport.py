@@ -202,13 +202,17 @@ class GokuTeleportEffect(Effect):
         if active:
             if self._frozen is None:
                 return out
-            self._gone_for += dt
+            if self._frozen.shape[:2] != frame.shape[:2]:
+                self._frozen = cv2.resize(
+                    self._frozen, (frame.shape[1], frame.shape[0]),
+                    interpolation=cv2.INTER_AREA)
+            self._gone_for += float(dt) if dt else 0.016
             if self._burst is None:
                 return self._frozen.copy()
             return self._burst.render(self._frozen, self._gone_for, rising=True)
 
         if self._returning:
-            self._return_for += dt
+            self._return_for += float(dt) if dt else 0.016
             if self._return_for >= BURST_TOTAL_SECONDS or self._burst is None:
                 self._clear_return()
                 return out

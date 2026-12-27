@@ -31,8 +31,20 @@ MODEL_FACE_PATH = os.path.join(PROJECT_ROOT, "face_detector.tflite")
 OVERLAY_IMAGE_PATH = os.path.join(HERE, "assets", "sharingan.png")
 
 
+def _as_bgr(img):
+    """Ensure an overlay image has 3 or 4 channels (grayscale PNG/JPG safe)."""
+    if img is None:
+        return None
+    if img.ndim == 2:
+        return cv2.cvtColor(img, cv2.COLOR_GRAY2BGR)
+    if img.ndim == 3 and img.shape[2] == 1:
+        return cv2.cvtColor(img, cv2.COLOR_GRAY2BGR)
+    return img
+
+
 def overlay_image_on_face(frame, x, y, w, h, overlay_img):
     """Overlay a (possibly transparent) image onto the face region."""
+    overlay_img = _as_bgr(overlay_img)
     if overlay_img is None:
         return frame
     H, W = frame.shape[:2]
@@ -78,7 +90,7 @@ class FaceOverlayEffect(Effect):
 
         # Load overlay image
         if os.path.exists(OVERLAY_IMAGE_PATH):
-            self.overlay_img = cv2.imread(OVERLAY_IMAGE_PATH, cv2.IMREAD_UNCHANGED)
+            self.overlay_img = _as_bgr(cv2.imread(OVERLAY_IMAGE_PATH, cv2.IMREAD_UNCHANGED))
 
     def _ensure_detector(self):
         """Create the detector only when this effect is actually used.
@@ -98,7 +110,8 @@ class FaceOverlayEffect(Effect):
                     running_mode=vision.RunningMode.IMAGE,
                 )
                 self.detector = FaceDetector.create_from_options(opts)
-            except Exception:
+            except Exception as err:
+                print(f"[face_overlay] MediaPipe FaceDetector init failed: {err}")
                 self.detector = None
 
         if self.detector is None:
@@ -162,7 +175,7 @@ class FaceOverlayEffect(Effect):
                     roi_h = y1 - y0
                     if roi_w <= 0 or roi_h <= 0:
                         continue
-                    resized = cv2.resize(self.overlay_img, (roi_w, roi_h), interpolation=cv2.INTER_AREA)
+                    resized = cv2.resize(_as_bgr(self.overlay_img), (roi_w, roi_h), interpolation=cv2.INTER_AREA)
                     if resized.shape[2] == 4:
                         alpha = (resized[:, :, 3] / 255.0) * factor
                         alpha = np.stack([alpha] * 3, axis=-1)
@@ -194,7 +207,7 @@ class FaceOverlayEffect(Effect):
                     roi_h = y1 - y0
                     if roi_w <= 0 or roi_h <= 0:
                         continue
-                    resized = cv2.resize(self.overlay_img, (roi_w, roi_h), interpolation=cv2.INTER_AREA)
+                    resized = cv2.resize(_as_bgr(self.overlay_img), (roi_w, roi_h), interpolation=cv2.INTER_AREA)
                     if resized.shape[2] == 4:
                         alpha = (resized[:, :, 3] / 255.0) * factor
                         alpha = np.stack([alpha] * 3, axis=-1)
