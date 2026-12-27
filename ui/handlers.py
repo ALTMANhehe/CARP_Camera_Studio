@@ -1278,7 +1278,7 @@ class HandlersMixin:
 
         # --- read next splash video frame as numpy BGR ---
         if getattr(self, "_splash_cap", None) is None:
-            splash_path = os.path.join(HERE, "Pics", "Preview1.mp4")
+            splash_path = os.path.join(HERE, "assets", "Preview1.mp4")
             cap = cv2.VideoCapture(splash_path) if os.path.exists(splash_path) else None
             self._splash_cap = cap
             self._placeholder_size = None
