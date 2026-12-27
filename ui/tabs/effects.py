@@ -54,7 +54,8 @@ class EffectsTabMixin:
         qx_lay.addWidget(QLabel("Quick Toggles"))
         grid = QGridLayout()
         grid.setSpacing(6)
-        names = ("goku_teleport", "face_pixelate", "glitch", "ascii", "text_overlay")
+        names = ("goku_teleport", "face_pixelate", "glitch", "ascii",
+                 "watchdog-Ayelinn(WIP)", "text_overlay")
         for n, name in enumerate(names):
             btn = QPushButton(f"{self.TOGGLE_LABELS[name]}: OFF")
             btn.clicked.connect(lambda _c=False, e=name: self._toggle_effect(e))

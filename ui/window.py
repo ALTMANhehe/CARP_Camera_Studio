@@ -38,6 +38,7 @@ from ui.settings_store import SETTINGS_FILE, _load_settings
 from ui.sound_player import _prune_sound_procs, _stop_all_sounds
 from ui.common import _widget_alive, _tint_pixmap
 from ui.multi_action import GestureForcedEffects
+from ui.splash import SplashPreviewMixin
 from ui.tabs.effects import EffectsTabMixin
 from ui.tabs.gestures import GesturesTabMixin
 from ui.tabs.overlays import OverlaysTabMixin
@@ -46,7 +47,7 @@ from ui.tabs.settings import SettingsTabMixin
 from ui.tabs.debug import DebugTabMixin
 
 
-class AyecamQt(EffectsTabMixin, GesturesTabMixin, OverlaysTabMixin, SoundsTabMixin, SettingsTabMixin, DebugTabMixin, QMainWindow):
+class CarpQt(SplashPreviewMixin, EffectsTabMixin, GesturesTabMixin, OverlaysTabMixin, SoundsTabMixin, SettingsTabMixin, DebugTabMixin, QMainWindow):
     log_signal = pyqtSignal(str)
     api_signal = pyqtSignal(str)
 
@@ -54,6 +55,7 @@ class AyecamQt(EffectsTabMixin, GesturesTabMixin, OverlaysTabMixin, SoundsTabMix
         "glitch": "Glitch",
         "goku_teleport": "Goku",
         "face_pixelate": "Face Pixelate",
+        "watchdog-Ayelinn(WIP)": "Watchdog (WIP)",
         "face_overlay": "Face Overlay",
         "full_overlay": "Full Overlay",
         "transform_png": "Custom Overlay",
@@ -84,10 +86,10 @@ class AyecamQt(EffectsTabMixin, GesturesTabMixin, OverlaysTabMixin, SoundsTabMix
     def __init__(self, worker_class=None):
         # app/main.py can hand in the camera worker; otherwise use the pipeline's
         if worker_class is None:
-            from pipeline.worker import AyecamWorker as worker_class
+            from pipeline.worker import CarpWorker as worker_class
         self._worker_class = worker_class
         super().__init__()
-        self.setWindowTitle("Ayecam - Webcam Effects Studio (dont ask why its called ayecam)")
+        self.setWindowTitle("CARP - Carp Camera Studio")
         self.resize(1280, 800)
         self.setMinimumSize(1100, 700)
         self.setAcceptDrops(True)
@@ -283,6 +285,7 @@ class AyecamQt(EffectsTabMixin, GesturesTabMixin, OverlaysTabMixin, SoundsTabMix
         self._drag_png_anchor_point = None
         self._last_frame_size = (0, 0)  # (w, h) of the frame last shown
 
+        self._init_splash()
         self._build_ui()
         self._restore_window_geometry()
         self._setup_shortcuts()
@@ -1028,7 +1031,7 @@ class AyecamQt(EffectsTabMixin, GesturesTabMixin, OverlaysTabMixin, SoundsTabMix
         _stop_all_sounds()
         if self._running:
             self._log("Panic stop: stopping camera and sounds.")
-            self._stop()
+            self._stop(immediate=True)
         else:
             self._log("Stopped all sounds.")
 
@@ -1043,7 +1046,7 @@ class AyecamQt(EffectsTabMixin, GesturesTabMixin, OverlaysTabMixin, SoundsTabMix
 
         shots_dir = os.path.join(HERE, "screenshots")
         os.makedirs(shots_dir, exist_ok=True)
-        name = time.strftime("ayecam_%Y-%m-%d_%H-%M-%S.png")
+        name = time.strftime("carp_%Y-%m-%d_%H-%M-%S.png")
         out_path = os.path.join(shots_dir, name)
 
         ok = cv2.imwrite(out_path, frame_copy)
@@ -1052,8 +1055,16 @@ class AyecamQt(EffectsTabMixin, GesturesTabMixin, OverlaysTabMixin, SoundsTabMix
         else:
             self._log("Could not save screenshot (idk why).")
 
-    def _stop(self):
-        self.state["stop_event"].set()
+    def _stop(self, *_, immediate: bool = False):
+        """Fade the splash in over the live feed first, then stop the camera."""
+        if not self._running:
+            return
+        if immediate:
+            self.state["stop_event"].set()
+        elif not self._stop_pending:
+            self._stop_pending = True
+            self._stop_fade_done_time = 0.0
+            self._show_preview_placeholder()
 
     def _refresh_cameras(self):
         if self._running:
@@ -1108,6 +1119,7 @@ class AyecamQt(EffectsTabMixin, GesturesTabMixin, OverlaysTabMixin, SoundsTabMix
             if _widget_alive(widget):
                 widget.setEnabled(enabled)
         self._sync_run_switch()
+        self._splash_reset()
 
     def _poll_ui(self):
         _prune_sound_procs()
@@ -1117,7 +1129,7 @@ class AyecamQt(EffectsTabMixin, GesturesTabMixin, OverlaysTabMixin, SoundsTabMix
             counter = st["frame_counter"]
             frame_copy = None if frame is None else frame.copy()
         preview = getattr(self, "preview_label", None)
-        if (frame_copy is not None and counter != self._last_shown_counter
+        if (self._running and frame_copy is not None and counter != self._last_shown_counter
                 and _widget_alive(preview)):
             self._last_shown_counter = counter
             if getattr(self, "_preview_mirrored", False):
@@ -1132,6 +1144,8 @@ class AyecamQt(EffectsTabMixin, GesturesTabMixin, OverlaysTabMixin, SoundsTabMix
                 pix = pix.scaled(label_size, Qt.AspectRatioMode.KeepAspectRatio,
                                  Qt.TransformationMode.SmoothTransformation)
             preview.setPixmap(pix)
+            self._splash_frame(frame_copy)
+        self._splash_tick()
 
         bg_status = getattr(self, "bg_status_label", None)
         if _widget_alive(bg_status):
@@ -1209,6 +1223,6 @@ def main():
     """Start the app (called by app/main.py)."""
     app = QApplication(sys.argv)
     app.setStyleSheet(MONOCHROME_QSS)
-    win = AyecamQt()
+    win = CarpQt()
     win.show()
     sys.exit(app.exec())
