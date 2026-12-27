@@ -110,7 +110,8 @@ class FaceOverlayEffect(Effect):
                     running_mode=vision.RunningMode.IMAGE,
                 )
                 self.detector = FaceDetector.create_from_options(opts)
-            except Exception:
+            except Exception as err:
+                print(f"[face_overlay] MediaPipe FaceDetector init failed: {err}")
                 self.detector = None
 
         if self.detector is None:

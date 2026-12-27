@@ -27,10 +27,13 @@ class EffectLoader:
         """
         from engine.effects.base import Effect
 
-        self.classes.clear()
-        self.instances.clear()
         if not os.path.isdir(self.effects_dir):
+            self.classes = {}
+            self.instances = {}
             return []
+        # Build new dicts and swap them in so the worker never sees a half-loaded set.
+        classes: Dict[str, type] = {}
+        instances: Dict[str, object] = {}
         # Pick up effect files added after the app started.
         importlib.invalidate_caches()
         for fname in sorted(os.listdir(self.effects_dir)):
@@ -51,12 +54,15 @@ class EffectLoader:
                     isinstance(cls, type)
                     and issubclass(cls, Effect)
                     and cls is not Effect
+                    and cls.__module__ == mod.__name__
                     and getattr(cls, "name", None)
                 ):
-                    self.classes[cls.name] = cls
+                    classes[cls.name] = cls
                     try:
-                        self.instances[cls.name] = cls()
+                        instances[cls.name] = cls()
                     except Exception as exc:  # pragma: no cover
                         print(f"[CARP] failed to instantiate {cls.name}: {exc}",
                               file=sys.stderr)
+        self.classes = classes
+        self.instances = instances
         return sorted(self.classes.keys())

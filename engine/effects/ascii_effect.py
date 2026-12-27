@@ -55,7 +55,8 @@ class AsciiEffect(Effect):
         gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
 
         # Pure black canvas at bg_level darkness.
-        out = np.full((h, w), int(self.bg_level), dtype=np.uint8)
+        bg = max(0, min(255, int(self.bg_level)))
+        out = np.full((h, w), bg, dtype=np.uint8)
 
         ys = np.arange(0, h, cell_h)
         xs = np.arange(0, w, cell_w)

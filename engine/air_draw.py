@@ -147,7 +147,9 @@ def _draw_stroke(frame: np.ndarray, stroke: Any) -> None:
         pts_list = list(stroke or [])
         color = (255, 255, 255)
         thickness = 4
-    bgr = (int(color[2]), int(color[1]), int(color[0]))
+    if len(color) < 3:
+        color = (255, 255, 255)
+    bgr = tuple(max(0, min(255, int(c))) for c in color[2::-1])
     if len(pts_list) >= 2:
         pts = np.array(pts_list, dtype=np.int32).reshape((-1, 1, 2))
         cv2.polylines(frame, [pts], False, bgr, thickness, cv2.LINE_AA)
@@ -165,7 +167,7 @@ def render(frame: np.ndarray, state: dict[str, Any]) -> None:
     if cur:
         _draw_stroke(frame, cur)
     pt = state.get("air_draw_last")
-    if pt is not None:
+    if isinstance(pt, (list, tuple)) and len(pt) == 2:
         mode = str(state.get("air_draw_mode", "draw"))
         if mode == "erase":
             if state.get("air_draw_erasing"):
