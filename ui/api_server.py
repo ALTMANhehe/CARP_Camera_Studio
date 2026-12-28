@@ -9,6 +9,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import cv2
 
+from ui.loop_feed import LOOP_VIDEO
+
 API_PORT = 8765
 
 
@@ -57,6 +59,8 @@ def start_http_api_server(qt):
                     frame = qt.state.get("latest_output")
                     if frame is None:
                         frame = qt.state.get("latest_preview")
+                    if frame is not None and qt.state.get("loop_to_others"):
+                        frame = LOOP_VIDEO.frame(frame.shape[1], frame.shape[0])
                     if frame is None:
                         # no frame yet: send a tiny black placeholder occasionally
                         time.sleep(0.05)

@@ -31,48 +31,21 @@ from engine.gestures import (
     load_bindings, _Gate,
 )
 from ui.themes import (
-    _active_palette,
-    theme_qss,
+    _build_custom_qss, DEFAULT_CUSTOM_COLORS,
+    _contrast_text,
 )
 from ui.settings_store import SETTINGS_FILE, _load_settings
 from ui.sound_player import _prune_sound_procs, _stop_all_sounds
 from ui.common import _widget_alive, _tint_pixmap
 from ui.multi_action import GestureForcedEffects
 from ui.splash import SplashPreviewMixin
+from ui.loop_feed import with_loop_feed
 from ui.tabs.effects import EffectsTabMixin
 from ui.tabs.gestures import GesturesTabMixin
 from ui.tabs.overlays import OverlaysTabMixin
 from ui.tabs.sounds import SoundsTabMixin
 from ui.tabs.settings import SettingsTabMixin
 from ui.tabs.debug import DebugTabMixin
-
-
-class _CornerLogo(QLabel):
-    """Small CARP mark floating over the bottom-right corner of the window."""
-
-    def __init__(self, parent, pixmap: QPixmap, margin: int = 4):
-        super().__init__(parent)
-        self._margin = margin
-        self.setPixmap(pixmap)
-        self.setFixedSize(pixmap.size())
-        self.setObjectName("cornerLogo")
-        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
-        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
-        parent.installEventFilter(self)
-        self._reposition()
-
-    def eventFilter(self, obj, event):
-        if obj is self.parent() and event.type() == QEvent.Type.Resize:
-            self._reposition()
-        return super().eventFilter(obj, event)
-
-    def _reposition(self):
-        parent = self.parent()
-        if parent is None:
-            return
-        self.move(parent.width() - self.width() - self._margin,
-                  parent.height() - self.height() - self._margin)
-        self.raise_()
 
 
 class CarpQt(SplashPreviewMixin, EffectsTabMixin, GesturesTabMixin, OverlaysTabMixin, SoundsTabMixin, SettingsTabMixin, DebugTabMixin, QMainWindow):
@@ -115,7 +88,7 @@ class CarpQt(SplashPreviewMixin, EffectsTabMixin, GesturesTabMixin, OverlaysTabM
         # app/main.py can hand in the camera worker; otherwise use the pipeline's
         if worker_class is None:
             from pipeline.worker import CarpWorker as worker_class
-        self._worker_class = worker_class
+        self._worker_class = with_loop_feed(worker_class)
         super().__init__()
         self.setWindowTitle("CARP - Carp Camera Studio")
         self.resize(1280, 800)
@@ -123,6 +96,7 @@ class CarpQt(SplashPreviewMixin, EffectsTabMixin, GesturesTabMixin, OverlaysTabM
         self.setAcceptDrops(True)
 
         self.settings = _load_settings()
+        self.settings["theme"] = "Custom"  # the only theme
         self.available_cameras = self._find_cameras()
 
         # --- gesture bindings (normalised; adds optional "sound" key) ---
@@ -282,6 +256,7 @@ class CarpQt(SplashPreviewMixin, EffectsTabMixin, GesturesTabMixin, OverlaysTabM
             "chroma_key_rgb": tuple(self.settings.get("chroma_key_rgb", [0, 255, 0])),
         }
         self.state["forced_effects"] = GestureForcedEffects(self.state)
+        self.state["loop_to_others"] = bool(self.settings.get("loop_to_others", False))
         self.forced_effects = self.state["forced_effects"]
 
         self.worker = None
@@ -324,7 +299,7 @@ class CarpQt(SplashPreviewMixin, EffectsTabMixin, GesturesTabMixin, OverlaysTabM
         self._poll_timer.timeout.connect(self._poll_ui)
         self._poll_timer.start(33)
 
-        self._apply_theme(str(self.settings.get("theme", "Default")))
+        self._apply_theme(str(self.settings.get("theme", "Monochrome")))
         self._refresh_image_previews()
         self._sync_add_png_controls_from_selection()
         self._log("Ready. Pick a camera and press Start.")
@@ -414,8 +389,8 @@ class CarpQt(SplashPreviewMixin, EffectsTabMixin, GesturesTabMixin, OverlaysTabM
 
     def _button_icon_colors(self):
         """(normal, checked) icon colors for the active theme."""
-        c = _active_palette()
-        return c["text"], c["accent_text"]
+        c = self._custom_theme_colors()
+        return _contrast_text(c["passive"]), _contrast_text(c["active"])
 
     def _set_button_icon(self, btn, icon_name=None):
         if icon_name is None:
@@ -502,15 +477,18 @@ class CarpQt(SplashPreviewMixin, EffectsTabMixin, GesturesTabMixin, OverlaysTabM
         left_layout = QVBoxLayout(left)
         left_layout.setContentsMargins(0, 0, 0, 0)
         self.preview_label = QLabel("Preview")
-        self.preview_label.setObjectName("previewLabel")
         self.preview_label.setMinimumSize(320, 220)
         self.preview_label.setSizePolicy(free, free)
         self.preview_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.preview_label.setStyleSheet(
+            "background-color: #0A090A; color: #838283; "
+            "border: 1px solid #302E31;"
+        )
         self.preview_label.setScaledContents(False)
         self.preview_label.setMouseTracking(True)
         self.preview_label.installEventFilter(self)
         self.bottom_tabs = self._make_panel_tabs()
-        self.bottom_tabs.setMinimumHeight(180)
+        self.bottom_tabs.setMinimumHeight(200)
         left_split = self._make_splitter(
             Qt.Orientation.Vertical, self.preview_label, self.bottom_tabs)
         left_layout.addWidget(left_split)
@@ -526,7 +504,8 @@ class CarpQt(SplashPreviewMixin, EffectsTabMixin, GesturesTabMixin, OverlaysTabM
 
         effects = self._og_build_effects_tab()  # also creates the image boxes
         bottom = self.bottom_tabs
-        self._og_add_tab(self._og_build_gestures_tab(), "Hand Gestures", bottom)
+        # no outer scroll area: the list and the grid have their own scroll bar
+        bottom.addTab(self._og_build_gestures_tab(), "Hand Gestures")
         self._og_add_tab(self._og_build_air_tab(), "Air Draw", bottom)
         self._og_add_tab(self._og_build_overlay_tab("face_overlay"), "Face Overlay", bottom)
         self._og_add_tab(self._og_build_overlay_tab("full_overlay"), "Full Overlay", bottom)
@@ -542,17 +521,6 @@ class CarpQt(SplashPreviewMixin, EffectsTabMixin, GesturesTabMixin, OverlaysTabM
         self._og_add_tab(self._og_build_api_tab(), "Debug")
         self._two_column_buttons(central)
         self._center_bottom_tabs()
-        self._add_corner_logo()
-
-    def _add_corner_logo(self):
-        """Small CARP mark floating over the bottom-right corner of the app."""
-        pix = QPixmap(str(Path(HERE) / "assets" / "carp-white.png"))
-        if pix.isNull():
-            return
-        pix = pix.scaled(22, 22, Qt.AspectRatioMode.KeepAspectRatio,
-                         Qt.TransformationMode.SmoothTransformation)
-        self.statusBar().hide()  # no separate panel at the bottom
-        self._corner_logo = _CornerLogo(self.centralWidget(), pix, margin=4)
 
     def _make_splitter(self, orientation, first, second):
         """Two panels with a handle between them that the user can drag."""
@@ -993,6 +961,11 @@ class CarpQt(SplashPreviewMixin, EffectsTabMixin, GesturesTabMixin, OverlaysTabM
             event.ignore()
 
     def _start(self):
+        if self._running and self._stop_pending:  # "Show" again mid-fade
+            self._stop_pending = False
+            self._set_splash_target(0.0)
+            self._sync_run_switch()
+            return
         if self._running:
             return
         if not self.available_cameras:
@@ -1129,7 +1102,8 @@ class CarpQt(SplashPreviewMixin, EffectsTabMixin, GesturesTabMixin, OverlaysTabM
             self._log("No cameras found. Plug one in and try Refresh.")
 
     def _sync_run_switch(self, *_):
-        for attr, on in (("start_btn", self._running), ("stop_btn", not self._running)):
+        live = self._running and not self._stop_pending
+        for attr, on in (("start_btn", live), ("stop_btn", not live)):
             btn = getattr(self, attr, None)
             if _widget_alive(btn):
                 btn.setChecked(on)
@@ -1249,8 +1223,13 @@ class CarpQt(SplashPreviewMixin, EffectsTabMixin, GesturesTabMixin, OverlaysTabM
 
 def main():
     """Start the app (called by app/main.py)."""
+    if sys.platform == "win32":
+        # own taskbar identity, so Windows shows the CARP icon and not Python's
+        import ctypes
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("CARP.CameraStudio")
     app = QApplication(sys.argv)
-    app.setStyleSheet(theme_qss("Default"))
+    app.setWindowIcon(QIcon(str(Path(HERE) / "assets" / "carp-w-icon.png")))
+    app.setStyleSheet(_build_custom_qss(DEFAULT_CUSTOM_COLORS))
     win = CarpQt()
     win.show()
     sys.exit(app.exec())

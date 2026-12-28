@@ -76,14 +76,17 @@ class ActionSplit(QWidget):
         row = QHBoxLayout(self)
         row.setContentsMargins(0, 0, 0, 0)
         row.setSpacing(1)
-        combo.setObjectName("actionCombo")
+        combo.setStyleSheet(
+            "QComboBox { border-radius: 6px; border-top-right-radius: 0;"
+            " border-bottom-right-radius: 0; padding: 0 10px;"
+            " min-height: 28px; max-height: 28px; }")
         combo.setMinimumWidth(130)
         row.addWidget(combo, 1)
 
         self.plus = QToolButton()
-        self.plus.setObjectName("actionPlus")
-        self.plus.setFixedSize(QSize(34, 28))
+        self.plus.setFixedSize(QSize(34, 30))
         self.plus.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.plus.setObjectName("plusBtn")  # colored by the theme
         self.plus.clicked.connect(self._open_menu)
         row.addWidget(self.plus)
 
@@ -136,6 +139,9 @@ class ActionSplit(QWidget):
     def _refresh(self):
         extras = self._extras()
         self.plus.setText(f"+{len(extras)}" if extras else "+")
+        self.plus.setProperty("on", bool(extras))
+        self.plus.style().unpolish(self.plus)
+        self.plus.style().polish(self.plus)
         if extras:
             tip = "Also runs: " + ", ".join(extras)
         else:

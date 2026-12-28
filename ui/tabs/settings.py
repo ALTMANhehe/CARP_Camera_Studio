@@ -8,13 +8,13 @@ from pathlib import Path
 
 from pipeline import platform as platform_layer
 from PyQt6.QtWidgets import (
-    QApplication, QWidget, QVBoxLayout, QHBoxLayout, QLabel,
+    QApplication, QWidget, QVBoxLayout, QHBoxLayout, QGridLayout, QLabel,
     QPushButton, QComboBox, QLineEdit, QFileDialog, QFrame, QListWidget,
     QListWidgetItem, QDoubleSpinBox, QSpinBox, QSlider, QColorDialog,
     QSizePolicy,
 )
 from PyQt6.QtGui import (
-    QColor, QFont,
+    QColor,
 )
 from PyQt6.QtCore import Qt, QByteArray
 
@@ -24,11 +24,14 @@ from app.config import (
 from engine.gestures import (
     save_bindings, _Gate,
 )
+from ui.common import SegSwitch
+from ui.edges import apply_edges
 from ui.themes import (
-    DEFAULT_CUSTOM_COLORS, THEMES,
-    _contrast_text, _resolved_colors, theme_qss,
+    CLASSIC_QSS_PATCH, DEFAULT_CUSTOM_COLORS, 
+    _build_custom_qss, _button_state_qss, _contrast_text, _normalize_hex_color,
 )
 from ui.settings_store import PRESETS_FILE, _load_settings
+from ui.common import PANEL_QSS
 
 
 class SettingsTabMixin:
@@ -45,43 +48,30 @@ class SettingsTabMixin:
             pass
         self.resize(1280, 800)
 
-    def _theme_colors(self):
-        """Shared color overrides (empty means each theme's own defaults)."""
-        raw = self.settings.get("theme_colors")
+    def _custom_theme_colors(self):
+        raw = self.settings.get("custom_theme")
         if not isinstance(raw, dict):
             raw = {}
-        colors = {}
-        for key in DEFAULT_CUSTOM_COLORS:
-            val = raw.get(key)
-            if val:
-                try:
-                    col = QColor(str(val))
-                    if col.isValid():
-                        colors[key] = col.name()
-                except Exception:
-                    pass
-        return colors
+        return {k: _normalize_hex_color(raw.get(k), v) for k, v in DEFAULT_CUSTOM_COLORS.items()}
 
     def _theme_qss_for(self, name: str) -> str:
-        return theme_qss(name, self._theme_colors())
+        # one theme only: the person's own colors
+        return _build_custom_qss(self._custom_theme_colors())
 
     def _apply_theme(self, name: str):
         qss = self._theme_qss_for(name)
+        # Classic-only UI
+        qss = (qss + CLASSIC_QSS_PATCH + PANEL_QSS
+               + _button_state_qss(self._custom_theme_colors()))
         app = QApplication.instance()
         if app is not None:
-            # Subtle spaced-out type for the lo-fi monochrome aesthetic.
-            font = QFont("DejaVu Sans", 10)
-            font.setLetterSpacing(
-                QFont.SpacingType.AbsoluteSpacing,
-                0.6 if name == "Default" else 0.0,
-            )
-            app.setFont(font)
-            app.setStyleSheet(qss)
+            qss = apply_edges(app, qss, self._custom_theme_colors(),
+                              self.settings.get("edge_style") == "sharp")
         self._theme_qss = qss
         if hasattr(self, "tabs"):
             self.tabs.tabBar().update()
-        if hasattr(self, "_sync_theme_color_controls"):
-            self._sync_theme_color_controls()
+        if hasattr(self, "_sync_custom_theme_controls"):
+            self._sync_custom_theme_controls()
         self._apply_button_icons()
 
     def _og_build_settings_tab(self):
@@ -102,42 +92,69 @@ class SettingsTabMixin:
             return lay
 
         lay = section("Appearance")
+        lay.setContentsMargins(10, 8, 2, 8)
+        title = lay.takeAt(0).widget()
+        reset_btn = QPushButton("Reset custom colors")
+        reset_btn.setToolTip("Reset custom colors")
+        reset_btn.clicked.connect(self._reset_custom_theme_colors)
+        header = QHBoxLayout()
+        header.addWidget(title)
+        header.addStretch(1)
+        header.addWidget(reset_btn)
+        lay.addLayout(header)
         row = QHBoxLayout()
-        row.addWidget(QLabel("Theme:"))
-        self.theme_combo = QComboBox()
-        self.theme_combo.addItems(list(THEMES.keys()))
-        self.theme_combo.setCurrentText(str(self.settings.get("theme", "Default")))
-        row.addWidget(self.theme_combo, 1)
-        lay.addLayout(row)
-        self.theme_colors_box = QFrame()
-        colors_lay = QVBoxLayout(self.theme_colors_box)
-        colors_lay.setContentsMargins(10, 6, 10, 6)
-        colors_lay.setSpacing(4)
-        colors_lay.addWidget(QLabel("Colors"))
-        self._color_buttons = {}
-        for key, label in (("bg", "Background"), ("surface", "Panel / Surface"),
-                           ("text", "Text"), ("accent", "Accent / Selection"),
-                           ("border", "Border")):
-            crow = QHBoxLayout()
-            crow.addWidget(QLabel(label + ":"))
-            btn = QPushButton()
-            btn.setObjectName("colorSwatch")
-            btn.clicked.connect(lambda _c=False, k=key: self._pick_theme_color(k))
-            crow.addWidget(btn, 1)
-            colors_lay.addLayout(crow)
-            self._color_buttons[key] = btn
-        reset_row = QHBoxLayout()
-        reset_btn = QPushButton("Reset to theme colors")
-        reset_btn.clicked.connect(self._reset_theme_colors)
-        reset_row.addWidget(reset_btn)
-        reset_row.addStretch(1)
-        colors_lay.addLayout(reset_row)
-        lay.addWidget(self.theme_colors_box)
-        self._sync_theme_color_controls()
+        row.setContentsMargins(8, 0, 8, 0)
+        row.addWidget(QLabel("Edges:"))
+        row.addStretch(1)
+        soft_btn, sharp_btn = QPushButton("Soft Edge"), QPushButton("Sharp Edge")
+        is_sharp = self.settings.get("edge_style") == "sharp"
+        soft_btn.setChecked(False)
+        row.addWidget(SegSwitch((soft_btn, sharp_btn)))
+        soft_btn.setChecked(not is_sharp)
+        sharp_btn.setChecked(is_sharp)
 
-        lay = section("Camera / Output (applies on next Start)")
+        def choose(style):
+            self.settings["edge_style"] = style
+            soft_btn.setChecked(style == "soft")
+            sharp_btn.setChecked(style == "sharp")
+            self._save_settings()
+            self._apply_theme("Custom")
+
+        soft_btn.clicked.connect(lambda _c=False: choose("soft"))
+        sharp_btn.clicked.connect(lambda _c=False: choose("sharp"))
+        lay.addLayout(row)
+        self.custom_theme_box = QFrame()
+        grid = QGridLayout(self.custom_theme_box)
+        grid.setContentsMargins(8, 6, 0, 6)
+        grid.setHorizontalSpacing(10)
+        grid.setVerticalSpacing(6)
+        grid.setColumnStretch(0, 1)
+        grid.addWidget(QLabel("Custom colors"), 0, 0, 1, 3)
+        self._custom_color_buttons = {}
+        self._custom_color_labels = {}
+        for r, (key, label) in enumerate((("bg", "Background"), ("surface", "Panel / Surface"),
+                                          ("active", "Active button"),
+                                          ("passive", "Passive button"),
+                                          ("text", "Text"), ("accent", "Accent / Selection"),
+                                          ("border", "Border")), start=1):
+            grid.addWidget(QLabel(label), r, 0)
+            code = QLabel()
+            grid.addWidget(code, r, 1, Qt.AlignmentFlag.AlignRight)
+            btn = QPushButton()
+            btn.setCursor(Qt.CursorShape.PointingHandCursor)
+            btn.setAccessibleName(f"Pick {label} color")
+            btn.clicked.connect(lambda _c=False, k=key: self._pick_custom_theme_color(k))
+            grid.addWidget(btn, r, 2)
+            self._custom_color_buttons[key] = btn
+            self._custom_color_labels[key] = code
+        lay.addWidget(self.custom_theme_box)
+        self._sync_custom_theme_controls()
+
+        lay = section("Camera / Output <span style='font-size:10px; font-weight:400;"
+                      " color:#838283;'>(applies when the cam is enabled)</span>")
         row = QHBoxLayout()
         row.addWidget(QLabel("Resolution:"))
+        row.addStretch(1)
         self.res_combo = QComboBox()
         for label, wh in (("640×480", (640, 480)), ("1280×720", (1280, 720)),
                           ("800×600", (800, 600)), ("1024×768", (1024, 768)),
@@ -147,20 +164,24 @@ class SettingsTabMixin:
         idx = self.res_combo.findData(cur_res)
         if idx >= 0:
             self.res_combo.setCurrentIndex(idx)
-        row.addWidget(self.res_combo, 1)
+        self.res_combo.setFixedWidth(160)
+        row.addWidget(self.res_combo)
         lay.addLayout(row)
         row = QHBoxLayout()
         row.addWidget(QLabel("FPS:"))
+        row.addStretch(1)
         self.fps_spin = QSpinBox()
         self.fps_spin.setRange(1, 60)
         self.fps_spin.setValue(int(self.settings["fps"]))
+        self.fps_spin.setFixedWidth(160)
         row.addWidget(self.fps_spin)
-        row.addStretch(1)
         lay.addLayout(row)
         row = QHBoxLayout()
         row.addWidget(QLabel("Virtual camera:"))
+        row.addStretch(1)
         self.vcam_edit = QLineEdit(str(self.settings["vcam_device"]))
-        row.addWidget(self.vcam_edit, 1)
+        self.vcam_edit.setFixedWidth(160)
+        row.addWidget(self.vcam_edit)
         lay.addLayout(row)
 
         lay = section("Preview Selector")
@@ -196,27 +217,13 @@ class SettingsTabMixin:
         note.setWordWrap(True)
         lay.addWidget(note)
 
-        lay = section("Overlay Fade (auto-fade)")
-        row = QHBoxLayout()
-        row.addWidget(QLabel("Fade seconds:"))
-        self.fade_spin_settings = QDoubleSpinBox()
-        self.fade_spin_settings.setRange(0.0, 10.0)
-        self.fade_spin_settings.setSingleStep(0.1)
-        self.fade_spin_settings.setValue(float(self.settings.get("fade_seconds", 1.0)))
-        row.addWidget(self.fade_spin_settings)
-        row.addStretch(1)
-        lay.addLayout(row)
-
         # wire signals after initial values are set
-        self.theme_combo.currentTextChanged.connect(self._on_theme_changed)
         self.res_combo.currentIndexChanged.connect(self._on_resolution_changed)
         self.fps_spin.valueChanged.connect(self._on_fps_changed)
         self.vcam_edit.editingFinished.connect(self._on_vcam_changed)
         self.selector_combo.currentIndexChanged.connect(self._on_selector_changed)
         self.chroma_slider.valueChanged.connect(self._on_chroma_similarity_changed)
         self.chroma_color_btn.clicked.connect(self._pick_chroma_color)
-        self.fade_spin_settings.valueChanged.connect(
-            lambda v: self._set_fade(float(v), source="settings"))
 
         t.addStretch(1)
         return tab
@@ -225,40 +232,51 @@ class SettingsTabMixin:
         rgb = self.settings.get("chroma_key_rgb", [0, 255, 0])
         hexcol = "#{:02x}{:02x}{:02x}".format(*[int(c) for c in rgb])
         self.chroma_color_btn.setText(f"Key color: {hexcol}")
-        self.chroma_color_btn.setObjectName("colorSwatch")
         self.chroma_color_btn.setStyleSheet(
-            f"background-color: {hexcol}; color: #000;")
+            f"background-color: {hexcol}; color: #000; border: 1px solid #888;")
 
-    def _sync_theme_color_controls(self):
-        name = str(self.settings.get("theme", "Default"))
-        colors = _resolved_colors(name, self._theme_colors())
-        for key, btn in getattr(self, "_color_buttons", {}).items():
+    def _sync_custom_theme_controls(self):
+        box = getattr(self, "custom_theme_box", None)
+        if box is not None:
+            box.setVisible(True)
+        colors = self._custom_theme_colors()
+        for key, btn in getattr(self, "_custom_color_buttons", {}).items():
             if btn is None:
                 continue
             col = colors.get(key, DEFAULT_CUSTOM_COLORS.get(key, "#ffffff"))
-            btn.setText(col)
+            self._custom_color_labels[key].setText(col.upper())
+            btn.setToolTip(f"Change color ({col.upper()})")
+            # the app theme sets min sizes on buttons, so fix the swatch size here
             btn.setStyleSheet(
-                f"background-color: {col}; color: {_contrast_text(col)};")
+                f"QPushButton {{ background-color: {col}; border: 1px solid #888;"
+                " border-radius: 6px; padding: 0; min-width: 44px; max-width: 44px;"
+                " min-height: 22px; max-height: 22px; }")
 
-    def _pick_theme_color(self, key):
-        name = str(self.settings.get("theme", "Default"))
-        colors = self._theme_colors()
-        cur = QColor(_resolved_colors(name, colors).get(
-            key, DEFAULT_CUSTOM_COLORS.get(key, "#ffffff")))
+    def _pick_custom_theme_color(self, key):
+        colors = self._custom_theme_colors()
+        cur = QColor(colors.get(key, DEFAULT_CUSTOM_COLORS.get(key, "#ffffff")))
         chosen = QColorDialog.getColor(cur, self, f"Pick {key} color")
         if not chosen.isValid():
             return
         colors[key] = chosen.name()
-        self.settings["theme_colors"] = colors
+        self.settings["custom_theme"] = colors
         self._save_settings()
-        self._apply_theme(name)
-        self._log(f"Theme {key} color set to {chosen.name()}")
+        if str(self.settings.get("theme")) != "Custom":
+            self.settings["theme"] = "Custom"
+            if hasattr(self, "theme_combo"):
+                idx = self.theme_combo.findText("Custom")
+                if idx >= 0:
+                    self.theme_combo.blockSignals(True)
+                    self.theme_combo.setCurrentIndex(idx)
+                    self.theme_combo.blockSignals(False)
+        self._apply_theme("Custom")
+        self._log(f"Custom theme {key} set to {chosen.name()}")
 
-    def _reset_theme_colors(self):
-        self.settings["theme_colors"] = {}
+    def _reset_custom_theme_colors(self):
+        self.settings["custom_theme"] = dict(DEFAULT_CUSTOM_COLORS)
         self._save_settings()
-        self._apply_theme(str(self.settings.get("theme", "Default")))
-        self._log("Theme colors reset to theme defaults")
+        self._apply_theme(str(self.settings.get("theme", "Monochrome")))
+        self._log("Custom theme colors reset")
 
     def _on_theme_changed(self, name):
         self.settings["theme"] = name
@@ -271,7 +289,7 @@ class SettingsTabMixin:
         if wh:
             self.settings["width"], self.settings["height"] = int(wh[0]), int(wh[1])
             self._save_settings()
-            self._log(f"Resolution set to {wh[0]}x{wh[1]} (applies on next Start)")
+            self._log(f"Resolution set to {wh[0]}x{wh[1]} (applies when Cam is enabled)")
 
     def _on_fps_changed(self, value):
         self.settings["fps"] = int(value)
@@ -598,7 +616,7 @@ class SettingsTabMixin:
                 self.settings.get("chroma_key_rgb", [0, 255, 0]))
             self._preview_mirrored = bool(self.settings.get("preview_mirrored", False))
 
-            self._apply_theme(str(self.settings.get("theme", "Default")))
+            self._apply_theme(str(self.settings.get("theme", "Monochrome")))
             self._restore_add_pngs_from_settings()
             self._restore_text_overlay_from_settings()
 
@@ -690,7 +708,7 @@ class SettingsTabMixin:
             widget.blockSignals(False)
 
         set_value(getattr(self, "theme_combo", None),
-                  str(self.settings.get("theme", "Default")), "setCurrentText")
+                  str(self.settings.get("theme", "Monochrome")), "setCurrentText")
         # UI mode combo is easy to miss here, but I left it alone for now.
         wh = (int(self.settings.get("width", 640)),
               int(self.settings.get("height", 480)))
@@ -753,7 +771,6 @@ class SettingsTabMixin:
         color_btn = getattr(self, "text_overlay_color_btn", None)
         if color_btn is not None:
             r, g, b = self.text_overlay_color
-            color_btn.setObjectName("colorSwatch")
             color_btn.setStyleSheet(
                 f"background-color: rgb({r},{g},{b});")
         if hasattr(self, "text_overlay_font_combo"):

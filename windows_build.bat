@@ -8,5 +8,9 @@ call .venv\Scripts\activate
 python -m pip install --upgrade pip
 pip install -r requirements.txt pyinstaller
 pyinstaller --noconfirm packaging\CARP.spec
+if errorlevel 1 (
+  echo Build failed.
+  exit /b 1
+)
 echo.
 echo Build complete: dist\CARP\CARP.exe

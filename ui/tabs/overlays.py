@@ -342,7 +342,6 @@ class OverlaysTabMixin:
         color_row = QHBoxLayout()
         color_row.addWidget(QLabel("Color:"))
         self.text_overlay_color_btn = QPushButton()
-        self.text_overlay_color_btn.setObjectName("colorSwatch")
         self.text_overlay_color_btn.setFixedSize(28, 24)
         _c = self.settings.get("text_overlay_color", [255, 255, 255])
         self.text_overlay_color = tuple(int(v) for v in _c)
@@ -459,9 +458,11 @@ class OverlaysTabMixin:
         sideways. The pixmap is scaled down to fit inside this fixed box.
         """
         label = QLabel()
-        label.setObjectName("previewThumb")
         label.setFixedSize(280, 220)
         label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        label.setStyleSheet(
+            "background-color: #0A090A; color: #838283; border: 1px solid #302E31; "
+            "border-radius: 8px;")
         return label
 
     @staticmethod
@@ -776,9 +777,9 @@ class OverlaysTabMixin:
             row_lay.setSpacing(8)
 
             thumb = QLabel()
-            thumb.setObjectName("pngThumb")
             thumb.setFixedSize(48, 48)
             thumb.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            thumb.setStyleSheet("border: 1px solid #302E31; background: #0A090A;")
             img = it.get("img") if it else None
             if img is not None:
                 pix = self._scaled_pixmap(img).scaled(44, 44, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
@@ -803,7 +804,7 @@ class OverlaysTabMixin:
 
             # highlight selected
             if item_id == getattr(self, "_selected_add_png_id", None):
-                row.setProperty("selected", True)
+                row.setStyleSheet("QFrame { border: 1px solid #888; }")
             layout.addWidget(row)
 
     def _remove_add_png(self, item_id):
@@ -1108,7 +1109,7 @@ class OverlaysTabMixin:
             if eff is not None and hasattr(eff, "fade_seconds"):
                 eff.fade_seconds = val
         # keep both spins in sync without recursing
-        other = self.fade_spin_settings if source == "studio" else getattr(self, "fade_spin", None)
+        other = getattr(self, "fade_spin_settings", None) if source == "studio" else getattr(self, "fade_spin", None)
         if other is not None and abs(other.value() - val) > 1e-9:
             other.blockSignals(True)
             other.setValue(val)

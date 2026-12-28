@@ -23,7 +23,7 @@ class EffectsTabMixin:
         cam_lay = QVBoxLayout(cam_box)
         cam_lay.setContentsMargins(10, 8, 10, 8)
         cam_lay.setSpacing(6)
-        cam_lay.addWidget(QLabel("Camera / Output"))
+        cam_lay.addWidget(QLabel("Camera"))
         cam_row = QHBoxLayout()
         cam_row.addWidget(QLabel("Input:"))
         self.cam_combo = QComboBox()
@@ -33,18 +33,45 @@ class EffectsTabMixin:
             self.cam_combo.addItem("(no cameras found)", -1)
         cam_row.addWidget(self.cam_combo, 1)
         cam_lay.addLayout(cam_row)
-        row2 = QHBoxLayout()
-        self.start_btn = QPushButton("Start")
+        def switch_row(text, on_btn, off_btn):
+            row = QHBoxLayout()
+            label = QLabel(text)
+            label.setMinimumWidth(56)
+            row.addWidget(label)
+            switch = SegSwitch((on_btn, off_btn))
+            switch.make_wide()
+            row.addWidget(switch, 1)
+            cam_lay.addLayout(row)
+
+        self.start_btn = QPushButton("Enable")
+        self.start_btn.setToolTip("Turn the camera on")
         self.start_btn.clicked.connect(self._start)
-        self.stop_btn = QPushButton("Stop")
-        self.stop_btn.setEnabled(False)
+        self.stop_btn = QPushButton("Disable")
+        self.stop_btn.setToolTip("Turn the camera off")
         self.stop_btn.clicked.connect(self._stop)
-        row2.addWidget(SegSwitch((self.start_btn, self.stop_btn)))
-        row2.addStretch(1)
+        switch_row("Cam:", self.start_btn, self.stop_btn)
         self.start_btn.clicked.connect(self._sync_run_switch)
         self.stop_btn.clicked.connect(self._sync_run_switch)
         self.stop_btn.setChecked(True)
-        cam_lay.addLayout(row2)
+
+        loop_on = QPushButton("Enable")
+        loop_on.setToolTip("Others see the CARP video, you still see yourself")
+        loop_off = QPushButton("Disable")
+        loop_off.setToolTip("Others see your camera")
+        switch_row("Preview:", loop_on, loop_off)
+        def set_loop(on):
+            self.state["loop_to_others"] = on
+            self.settings["loop_to_others"] = on
+            loop_on.setChecked(on)
+            loop_off.setChecked(not on)
+
+        def choose(on):
+            set_loop(on)
+            self._save_settings()
+
+        set_loop(bool(self.settings.get("loop_to_others", False)))
+        loop_on.clicked.connect(lambda _c=False: choose(True))
+        loop_off.clicked.connect(lambda _c=False: choose(False))
         t.addWidget(cam_box)
 
         qx = QFrame()

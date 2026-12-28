@@ -2,7 +2,11 @@
 from pathlib import Path
 
 block_cipher = None
-root = Path(globals().get('SPECPATH', Path.cwd())).resolve()
+# SPECPATH is the packaging/ folder, so the project root is one level up
+root = Path(SPECPATH).resolve().parent
+icon_file = root / 'assets' / 'carp-w-icon.png'
+if not icon_file.exists():
+    raise SystemExit(f'Icon not found: {icon_file}')
 
 datas = []
 # Bundled assets/models required at runtime
@@ -10,10 +14,14 @@ for name in ['hand_landmarker.task', 'selfie_segmenter.tflite', 'face_detector.t
     p = root / name
     if p.exists():
         datas.append((str(p), '.'))
-for folder in ['engine/effects', 'icons', 'Pics', 'sounds', 'config']:
+for folder in ['engine/effects', 'icons', 'assets', 'Pics', 'sounds', 'config']:
     p = root / folder
     if p.exists():
         datas.append((str(p), folder))
+# preview video used by the UI
+video = root / 'ui' / 'Preview1.mp4'
+if video.exists():
+    datas.append((str(video), 'ui'))
 
 # mediapipe ships native binaries / data that PyInstaller may miss
 binaries = []
@@ -51,7 +59,7 @@ except Exception:
         pass
 
 a = Analysis(
-    ['../app/main.py'],
+    [str(root / 'app' / 'main.py')],
     pathex=[str(root)],
     binaries=binaries,
     datas=datas,
@@ -75,7 +83,7 @@ exe = EXE(
     strip=False,
     upx=True,
     console=False,
-    icon=str(root / 'Pics' / 'carpicon.ico') if (root / 'Pics' / 'carpicon.ico').exists() else None,
+    icon=str(icon_file),  # Pillow converts the PNG to .ico
 )
 
 coll = COLLECT(

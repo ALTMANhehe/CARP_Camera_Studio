@@ -32,8 +32,17 @@ def _find_vcam_device() -> str:
 
 def _load_settings() -> dict:
     defaults = {
-        "theme": "Default",
-        "theme_colors": {},  # shared color overrides applied on top of the active theme
+        "theme": "Graphite",
+        "edge_style": "soft",                # "soft" | "sharp"
+        "custom_theme": {
+            "bg": "#0B0C0C",
+            "surface": "#0F1111",
+            "active": "#464F4C",
+            "passive": "#1C1D1D",
+            "text": "#B1BCBD",
+            "accent": "#1B2D30",
+            "border": "#111516",
+        },
         "width": 640,
         "height": 480,
         "fps": 30,
@@ -80,13 +89,6 @@ def _load_settings() -> dict:
                 defaults.update(data)
     except Exception:
         pass
-
-    # Migrate legacy theme names to the two current themes.
-    if defaults.get("theme") not in ("Default", "Rounded Edges"):
-        defaults["theme"] = "Default"
-    if not isinstance(defaults.get("theme_colors"), dict):
-        defaults["theme_colors"] = {}
-    defaults.pop("custom_theme", None)
 
     # Normalize Add PNG settings
     try:

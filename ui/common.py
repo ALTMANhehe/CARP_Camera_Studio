@@ -43,6 +43,42 @@ def _tint_pixmap(pix: QPixmap, color_hex: str, size: int = 20) -> QPixmap:
     return tinted
 
 
+PANEL_QSS = """
+QLabel { background: transparent; border: none; }
+QTabWidget::pane { border: none; border-top: 1px solid #302E31; }
+QTabBar#panelTabs::tab {
+    background: transparent; color: #838283; border: none; border-radius: 0;
+    border-bottom: 2px solid transparent; padding: 5px 6px; margin: 0;
+    min-width: 0; min-height: 16px; max-height: 18px; font-size: 11px;
+}
+QTabBar#panelTabs::tab:hover { color: #D6D5D6; }
+QTabBar#panelTabs::tab:selected {
+    color: #FFFFFF; background: transparent; border: none;
+    border-bottom: 2px solid #D6D5D6;
+}
+QPushButton { padding: 5px 10px; min-height: 16px; }
+QFrame#seg { background: #0A090A; border: 1px solid #302E31; border-radius: 6px; }
+QFrame#seg QPushButton { background: transparent; border: none; border-radius: 4px; color: #838283; padding: 3px 8px; min-width: 44px; }
+QFrame#seg QPushButton:hover { color: #D6D5D6; }
+QFrame#seg QPushButton:checked, QFrame#seg QPushButton:checked:disabled { background: #D6D5D6; color: #0A090A; }
+QFrame#gside, QStackedWidget#gviews { background: transparent; border: none; }
+QLabel#gtitle { font-size: 13px; font-weight: bold; }
+QFrame#seg[wide="true"] { border: none; border-radius: 15px; }
+QFrame#seg[wide="true"] QPushButton { border-radius: 13px; padding: 0; min-width: 0; min-height: 26px; }
+QFrame#gcard QLabel { font-size: 12px; font-weight: bold; }
+QFrame#gcard QComboBox { border: none; border-radius: 13px; background: #131214; padding: 0 12px; min-height: 26px; }
+QSplitter { background: transparent; border: none; }
+QTabWidget QScrollArea, QScrollArea > QWidget#qt_scrollarea_viewport { background: transparent; border: none; }
+QTabWidget QStackedWidget { background: transparent; border: none; }
+QSplitter::handle { background: transparent; border-radius: 3px; }
+QSplitter::handle:hover, QSplitter::handle:pressed { background: #59585A; }
+QToolTip {
+    background: #262527; color: #D6D5D6; border: 1px solid #59585A;
+    padding: 0 3px; font-size: 9px;
+}
+"""
+
+
 class SegSwitch(QFrame):
     """A small row of buttons where the lit box shows the current choice."""
 
