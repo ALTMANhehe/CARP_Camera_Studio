@@ -23,7 +23,7 @@ CARP applies real-time effects to your webcam and can output the result as a vir
 - **Disappear:** manual toggle that hides/shows you using a captured background (independent of PNGs).
 - **ASCII:** full-frame ASCII effect that renders every part of the camera feed as brightness-based characters; available in Quick Toggles and bindable to gestures.
 - Face pixelate, overlays, glitch, and other effects.
-- Presets (save/load/import/export), themes (Monochrome/Noctalia/Christmas Dark/Blue), New/Classic UI modes, screenshots, camera refresh/flip/shortcuts.
+- Presets (save/load/import/export), themes (Default / Rounded Edges) with per-slot color overrides, New/Classic UI modes, screenshots, camera refresh/flip/shortcuts.
 - Gesture bindings + soundboard support.
 - **Air draw / erase** (Gestures → **Hand controls**): draw in the air with your hand, with its own on/off switch separate from **Enable hand gesture effects** so the two don't conflict.
 
@@ -89,7 +89,8 @@ Window size/position is remembered between runs. Screenshots are saved to `scree
 
 Open **Settings** to change:
 
-- **Theme:** Monochrome, Noctalia, Christmas Dark, Blue
+- **Theme:** Default (sharp, dashed), Rounded Edges
+- **Colors:** per-slot overrides (background, surface, text, accent, border) applied on top of the active theme; "Reset to theme colors" restores the theme defaults.
 - **UI mode:** **New** (compact tabs) or **Classic** (OG layout). Both are saved in `settings.json`; the bottom status bar also has a UI switch.
 
 ## Notes
