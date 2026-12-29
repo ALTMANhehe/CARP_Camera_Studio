@@ -502,22 +502,24 @@ class CarpQt(SplashPreviewMixin, EffectsTabMixin, GesturesTabMixin, OverlaysTabM
         self._splitters = {"main": main_split, "left": left_split}
         self._restore_splitters()
 
-        # --- Easter egg: invisible 25x25 hover-triggered dancing churro ---
+        # --- Easter egg: 25x25 dancing churro, always visible ---
         from PyQt6.QtGui import QMovie
-        from PyQt6.QtCore import QUrl
-        self._easter_label = QLabel()
-        self._easter_label.setFixedSize(25, 25)
+        self._easter_label = QLabel(self)
+        self._easter_label.setFixedSize(100, 100)
         self._easter_label.setStyleSheet("background: transparent; border: none;")
+        self._easter_label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
         self._easter_movie = QMovie(os.path.join(HERE, "assets", "something_dancing.gif"))
         if self._easter_movie.isValid():
-            self._easter_label.setMovie(self._easter_movie)
             self._easter_movie.setScaledSize(self._easter_label.size())
+            self._easter_label.setMovie(self._easter_movie)
             self._easter_movie.start()
-        central = self.centralWidget()
-        self._easter_label.setParent(central)
-        self._easter_label.move(central.width() - 35, central.height() - 35)
-        self._easter_label.raise_()
+        else:
+            self._easter_label.setText("🐟")
         self._easter_label.show()
+        self._easter_label.raise_()
+        self.installEventFilter(self)
+        QTimer.singleShot(0, self._position_easter_label)
+        QTimer.singleShot(500, self._position_easter_label)
 
         effects = self._og_build_effects_tab()  # also creates the image boxes
         bottom = self.bottom_tabs
@@ -549,6 +551,14 @@ class CarpQt(SplashPreviewMixin, EffectsTabMixin, GesturesTabMixin, OverlaysTabM
         split.splitterMoved.connect(lambda *_: self._splitter_timer.start())
         return split
 
+
+    def _position_easter_label(self):
+        if not hasattr(self, "_easter_label"):
+            return
+        m = 8
+        self._easter_label.move(max(0, self.width() - self._easter_label.width() - m),
+                                max(0, self.height() - self._easter_label.height() - m))
+        self._easter_label.raise_()
     def _restore_splitters(self):
         saved = self.settings.get("splitters") or {}
         defaults = {"main": [3000, 1000], "left": [2000, 1000]}
@@ -644,8 +654,10 @@ class CarpQt(SplashPreviewMixin, EffectsTabMixin, GesturesTabMixin, OverlaysTabM
         self._log("Released all forced effects.")
 
     def eventFilter(self, obj, event):
-        # Easter egg: always visible (hover trigger disabled)
-        pass
+        # Easter egg: keep it pinned to bottom-right corner
+        if event.type() in (QEvent.Type.Resize, QEvent.Type.Show) and obj is self:
+            if hasattr(self, "_position_easter_label"):
+                self._position_easter_label()
 
         """Drag/resize Add PNG items or move/resize Text Overlay on the preview.
 
