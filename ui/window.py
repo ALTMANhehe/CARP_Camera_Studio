@@ -508,16 +508,16 @@ class CarpQt(SplashPreviewMixin, EffectsTabMixin, GesturesTabMixin, OverlaysTabM
         self._easter_label = QLabel()
         self._easter_label.setFixedSize(25, 25)
         self._easter_label.setStyleSheet("background: transparent; border: none;")
-        self._easter_label.hide()
         self._easter_movie = QMovie(os.path.join(HERE, "assets", "something_dancing.gif"))
         if self._easter_movie.isValid():
             self._easter_label.setMovie(self._easter_movie)
             self._easter_movie.setScaledSize(self._easter_label.size())
+            self._easter_movie.start()
         central = self.centralWidget()
         self._easter_label.setParent(central)
         self._easter_label.move(central.width() - 35, central.height() - 35)
         self._easter_label.raise_()
-        self._easter_hover = False
+        self._easter_label.show()
 
         effects = self._og_build_effects_tab()  # also creates the image boxes
         bottom = self.bottom_tabs
@@ -644,23 +644,8 @@ class CarpQt(SplashPreviewMixin, EffectsTabMixin, GesturesTabMixin, OverlaysTabM
         self._log("Released all forced effects.")
 
     def eventFilter(self, obj, event):
-        # Easter egg: show dancing GIF when hovering bottom-right corner
-        if event.type() == QEvent.Type.MouseMove:
-            central = self.centralWidget()
-            if central and hasattr(self, "_easter_label"):
-                pos = event.position() if hasattr(event, "position") else event.pos()
-                if pos.x() > central.width() - 40 and pos.y() > central.height() - 40:
-                    if not getattr(self, "_easter_hover", False):
-                        self._easter_hover = True
-                        self._easter_label.show()
-                        if self._easter_movie.isValid():
-                            self._easter_movie.start()
-                else:
-                    if getattr(self, "_easter_hover", False):
-                        self._easter_hover = False
-                        self._easter_label.hide()
-                        if self._easter_movie.isValid():
-                            self._easter_movie.stop()
+        # Easter egg: always visible (hover trigger disabled)
+        pass
 
         """Drag/resize Add PNG items or move/resize Text Overlay on the preview.
 
