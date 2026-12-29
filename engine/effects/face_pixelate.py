@@ -33,9 +33,9 @@ PROJECT_ROOT = os.path.abspath(os.path.join(HERE, "..", ".."))
 MODEL_FACE_PATH = os.path.join(PROJECT_ROOT, "face_detector.tflite")
 
 HOLD_SECONDS = 0.0    # keep pixelating the last box this long after losing the face (0 = immediate whole-frame blur)
-MIN_CONFIDENCE = 0.35   # detector threshold; lower catches partial / edge faces
+MIN_CONFIDENCE = 0.5   # detector threshold; higher reduces false positives on non-face objects
 SMOOTH_ALPHA = 0.55    # how fast a stored box eases toward a fresh detection
-CONFIRM_FRAMES = 1     # pixelate on first detection sighting (reappear immediately)
+CONFIRM_FRAMES = 3     # require 3 consecutive detections before pixelating (reduces false positives)
 SNAP_DISTANCE = 40.0   # center jump (px) beyond this snaps instead of easing
 
 
@@ -96,11 +96,6 @@ class FacePixelateEffect(Effect):
             except Exception as err:
                 print(f"[face_pixelate] MediaPipe FaceDetector init failed: {err}")
                 self.detector = None
-
-        if self.detector is None:
-            cascade_path = cv2.data.haarcascades + "haarcascade_frontalface_default.xml"
-            if os.path.exists(cascade_path):
-                self.cascade = cv2.CascadeClassifier(cascade_path)
 
     def _match_tracks(self, detections, dt):
         """Merge fresh detections into the sticky track store.
@@ -205,17 +200,21 @@ class FacePixelateEffect(Effect):
             except Exception as err:
                 print(f"[face_pixelate] MediaPipe FaceDetector error: {err}")
 
-        # OpenCV Haar Cascade fallback
-        if self.cascade is not None and not self.cascade.empty():
-            try:
-                gray = cv2.cvtColor(detect_frame, cv2.COLOR_BGR2GRAY)
-                faces = self.cascade.detectMultiScale(gray, scaleFactor=1.1, minNeighbors=5, minSize=(30, 30))
-                for (x, y, w, h) in faces:
-                    if not any(abs(x - dx) < w + 20 and abs(y - dy) < h + 20
-                               for (dx, dy, dw, dh) in detected_faces):
-                        detected_faces.append((x, y, w, h))
-            except Exception:
-                pass
+        # Filter detections: only keep faces that overlap with the person mask
+        # (prevents pixelating objects that aren't on a person's body)
+        if person_mask is not None and person_mask.size > 0:
+            filtered = []
+            for (x, y, w, h) in detected_faces:
+                cx = max(0, min(W - 1, x + w // 2))
+                cy = max(0, min(H - 1, y + h // 2))
+                # Check if center of face is on the person mask
+                # person_mask may be 2D (H,W) or 3D (H,W,1)
+                mask_val = person_mask[cy, cx]
+                if isinstance(mask_val, (np.ndarray, list, tuple)):
+                    mask_val = mask_val[0] if len(mask_val) > 0 else 0
+                if mask_val > 0.3:
+                    filtered.append((x, y, w, h))
+            detected_faces = filtered
 
         # Pixelate every detected face box with 30% padding (face only, never body).
         if detected_faces:

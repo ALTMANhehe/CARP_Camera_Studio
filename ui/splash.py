@@ -16,7 +16,7 @@ class SplashPreviewMixin:
     def _init_splash(self):
         self._splash_opacity = self._splash_target = self._splash_anim_from = 1.0
         self._splash_anim_start = 0.0
-        self._splash_duration = 2.0
+        self._splash_duration = 3.0
         self._frame_raw = None
         self._stop_pending = False
         self._stop_fade_done_time = 0.0
@@ -172,27 +172,93 @@ class SplashPreviewMixin:
 
             out = np.maximum(out, shifted)
 
-        # --- wave edge mask ---
+        # --- wave edge mask (multi-harmonic traveling wave) ---
         y_coords = np.arange(h, dtype=np.float32)
         base_edge = w * (1.0 - eased)
-        wave_amp = 45.0 * np.sin(np.pi * dir_t)
-        wave_freq = 0.015
-        wave_phase = dir_t * 8.0
-        edge_x = base_edge + wave_amp * np.sin(y_coords * wave_freq + wave_phase)
+
+        # Amplitude: peaks at mid-transition, fades at start/end
+        amp_envelope = np.sin(np.pi * dir_t)
+        wave_amp = 50.0 * amp_envelope
+
+        # Multi-harmonic wave: 3 overlapping sine waves at different frequencies
+        # for a natural, organic ocean-like edge
+        wave = (
+            1.00 * np.sin(y_coords * 0.012 + dir_t * 10.0) +
+            0.50 * np.sin(y_coords * 0.027 + dir_t * 14.0 + 1.7) +
+            0.25 * np.sin(y_coords * 0.005 + dir_t * 6.0 + 3.1)
+        )
+        # Normalize to [-1, 1] and scale by amplitude
+        wave = wave / (1.00 + 0.50 + 0.25)
+        edge_x = base_edge + wave_amp * wave
+
+        # Add a subtle vertical wave component for extra depth
+        vert_wave = 12.0 * amp_envelope * np.sin(dir_t * 7.0 + y_coords * 0.003)
+        edge_x = edge_x + vert_wave
+
         edge_x = np.clip(edge_x, 0, w)
 
         x_coords = np.arange(w, dtype=np.float32)[None, :]
+
+        # Smooth blend zone: 16px gradient at the edge for anti-aliased transition
+        blend_width = 16.0
         if is_stopping:
             # Splash enters from RIGHT: pixels RIGHT of edge_x are splash.
-            mask = (x_coords > edge_x[:, None]).astype(np.float32)[..., None]
+            dist = x_coords - edge_x[:, None]
+            mask = np.clip((dist + blend_width) / (2.0 * blend_width), 0.0, 1.0)
         else:
             # Splash exits LEFT: pixels LEFT of edge_x are splash.
-            mask = (x_coords < edge_x[:, None]).astype(np.float32)[..., None]
+            dist = edge_x[:, None] - x_coords
+            mask = np.clip((dist + blend_width) / (2.0 * blend_width), 0.0, 1.0)
 
-        # --- blend ---
+        mask = mask.astype(np.float32)[..., None]
+
+        # --- foam crest: lighter band at the wave edge ---
+        foam_width = 6.0
+        foam_mask = np.clip(
+            1.0 - np.abs(dist) / foam_width, 0.0, 1.0
+        ).astype(np.float32)[..., None]
+        # Foam intensity peaks at mid-transition
+        foam_intensity = 0.35 * amp_envelope
+        foam_color = np.array([220, 230, 240], dtype=np.float32)  # light blue-white foam
+
+        # --- secondary wave at different opacity (behind the main wave) ---
+        secondary_amp = 25.0 * amp_envelope
+        secondary_wave = (
+            0.80 * np.sin(y_coords * 0.008 + dir_t * 7.0 + 2.0) +
+            0.40 * np.sin(y_coords * 0.019 + dir_t * 11.0 + 0.5)
+        )
+        secondary_wave = secondary_wave / (0.80 + 0.40)
+        secondary_edge = base_edge + secondary_amp * secondary_wave
+        secondary_edge = np.clip(secondary_edge, 0, w)
+
+        # Secondary mask (wider, more transparent)
+        if is_stopping:
+            sec_dist = x_coords - secondary_edge[:, None]
+            sec_mask = np.clip((sec_dist + blend_width * 2) / (2.0 * blend_width * 2), 0.0, 1.0)
+        else:
+            sec_dist = secondary_edge[:, None] - x_coords
+            sec_mask = np.clip((sec_dist + blend_width * 2) / (2.0 * blend_width * 2), 0.0, 1.0)
+
+        sec_mask = sec_mask.astype(np.float32)[..., None]
+        sec_opacity = 0.35  # secondary wave is semi-transparent
+
+        # --- blend with opacity layers ---
         if cam_s is not None:
+            # Start with camera
+            blended = cam_s.astype(np.float32).copy()
+
+            # Apply secondary wave (semi-transparent splash overlay)
+            secondary_layer = out.astype(np.float32) * sec_mask * sec_opacity
+            blended = blended * (1.0 - sec_mask * sec_opacity) + secondary_layer
+
+            # Apply primary wave
             blended = (out.astype(np.float32) * mask +
-                       cam_s.astype(np.float32) * (1.0 - mask)).astype(np.uint8)
+                       blended * (1.0 - mask))
+
+            # Add foam crest
+            foam_layer = foam_color * foam_mask * foam_intensity
+            blended = blended + foam_layer
+            blended = np.clip(blended, 0, 255).astype(np.uint8)
         else:
             blended = out
 
