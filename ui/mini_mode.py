@@ -64,7 +64,7 @@ def _effect_on(win, key: str) -> bool:
 
 
 def _make_tray_icon() -> QIcon:
-    path = os.path.join(HERE, "assets", "carp-w-icon.png")
+    path = os.path.join(HERE, "assets", "carplogo.png")
     if os.path.exists(path):
         icon = QIcon(path)
         if not icon.isNull():

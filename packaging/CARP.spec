@@ -4,7 +4,7 @@ from pathlib import Path
 block_cipher = None
 # SPECPATH is the packaging/ folder, so the project root is one level up
 root = Path(SPECPATH).resolve().parent
-icon_file = root / 'assets' / 'carp-w-icon.png'
+icon_file = root / 'assets' / 'carplogo.png'
 if not icon_file.exists():
     raise SystemExit(f'Icon not found: {icon_file}')
 

@@ -1304,7 +1304,7 @@ def main():
         import ctypes
         ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("CARP.CameraStudio")
     app = QApplication(sys.argv)
-    app.setWindowIcon(QIcon(str(Path(HERE) / "assets" / "carp-w-icon.png")))
+    app.setWindowIcon(QIcon(str(Path(HERE) / "assets" / "carplogo.png")))
     app.setStyleSheet(_build_custom_qss(DEFAULT_CUSTOM_COLORS))
     win = CarpQt()
     win.show()
