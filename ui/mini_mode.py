@@ -286,6 +286,14 @@ class MiniControlPanel(QWidget):
 
         bot.addWidget(self.btn_cam, 2)
         bot.addWidget(self.btn_preview, 2)
+        self.btn_monitor = QPushButton("Monitor: OFF")
+        self.btn_monitor.setCheckable(True)
+        self.btn_monitor.setToolTip("Always-on-top 'What Others See' preview (exact virtual camera output).")
+        self.btn_monitor.setMinimumHeight(28)
+        self.btn_monitor.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.btn_monitor.setCursor(Qt.CursorShape.ArrowCursor)
+        self.btn_monitor.clicked.connect(self._toggle_monitor)
+        bot.addWidget(self.btn_monitor, 2)
         bot.addWidget(self.btn_release, 1)
         lay.addLayout(bot)
 
@@ -569,6 +577,13 @@ class MiniControlPanel(QWidget):
         self.sync_states()
         self.win._schedule_niri_refocus()
 
+    def _toggle_monitor(self, *_):
+        from ui.monitor import CARPMonitor
+        if self.win.monitor_window is None:
+            self.win.monitor_window = CARPMonitor(self.win)
+        self.win.monitor_window.setVisible(not self.win.monitor_window.isVisible())
+        self.win._sync_monitor()
+
     def _toggle_loop_to_others(self, *_):
         self.win._toggle_loop_to_others()
         self.sync_states()
@@ -591,6 +606,12 @@ class MiniControlPanel(QWidget):
             self.btn_preview.setText(prev_text)
         if self.btn_preview.isChecked() != prev_on:
             self.btn_preview.setChecked(prev_on)
+        mon_on = bool(self.win.monitor_window is not None and self.win.monitor_window.isVisible())
+        mon_text = f"Monitor: {'ON' if mon_on else 'OFF'}"
+        if self.btn_monitor.text() != mon_text:
+            self.btn_monitor.setText(mon_text)
+        if self.btn_monitor.isChecked() != mon_on:
+            self.btn_monitor.setChecked(mon_on)
 
     def closeEvent(self, event):
         if getattr(self.win, "_quitting", False):
@@ -689,6 +710,15 @@ class MiniTrayMixin:
         self._tray_preview_action.triggered.connect(
             lambda _c=False: self._toggle_loop_to_others())
         menu.addAction(self._tray_preview_action)
+
+        self._tray_monitor_action = QAction("Monitor: OFF", menu)
+        self._tray_monitor_action.setCheckable(True)
+        self._tray_monitor_action.setToolTip(
+            "Always-on-top 'What Others See' preview (exact virtual camera output)."
+        )
+        self._tray_monitor_action.triggered.connect(
+            lambda _c=False: self._toggle_monitor())
+        menu.addAction(self._tray_monitor_action)
 
         menu.addSeparator()
 

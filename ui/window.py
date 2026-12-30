@@ -275,6 +275,7 @@ class CarpQt(MiniTrayMixin, SplashPreviewMixin, EffectsTabMixin, GesturesTabMixi
         self._selected_add_png_id = getattr(self, "_selected_add_png_id", None)
         self._preview_mirrored = bool(self.settings.get("preview_mirrored", False))
         self._last_status_msg = None
+        self.monitor_window = None
         # Drag-to-reposition state for an effect on the live preview.
         # Supports Add PNG (manual_offset) and Text Overlay (position).
         self._dragging_effect = None   # effect name being dragged, or None
@@ -518,6 +519,11 @@ class CarpQt(MiniTrayMixin, SplashPreviewMixin, EffectsTabMixin, GesturesTabMixi
         )
         self.mini_mode_btn.clicked.connect(self.toggle_mini_mode)
         mini_row.addWidget(self.mini_mode_btn)
+        self.monitor_toggle_btn = QPushButton("Monitor: OFF")
+        self.monitor_toggle_btn.setCheckable(True)
+        self.monitor_toggle_btn.setToolTip("Always-on-top 'What Others See' preview (exact virtual camera output).")
+        self.monitor_toggle_btn.clicked.connect(self._toggle_monitor)
+        mini_row.addWidget(self.monitor_toggle_btn)
         mini_row.addStretch(1)
         right_vlay.addLayout(mini_row)
         right_vlay.addWidget(self.tabs, 1)
@@ -1087,6 +1093,37 @@ class CarpQt(MiniTrayMixin, SplashPreviewMixin, EffectsTabMixin, GesturesTabMixi
                 btn.blockSignals(False)
         self._sync_mini_and_tray()
         self._log(f"Preview (CARP video to others): {'ON' if on else 'OFF'}")
+
+    def _toggle_monitor(self, checked=None):
+        from ui.monitor import CARPMonitor
+        if checked is None:
+            checked = not (self.monitor_window is not None and self.monitor_window.isVisible())
+        if checked:
+            if self.monitor_window is None:
+                self.monitor_window = CARPMonitor(self)
+            self.monitor_window.show()
+            self.monitor_window.raise_()
+        else:
+            if self.monitor_window is not None:
+                self.monitor_window.hide()
+        self._sync_monitor()
+
+    def _sync_monitor(self):
+        on = self.monitor_window is not None and self.monitor_window.isVisible()
+        btn = getattr(self, "monitor_toggle_btn", None)
+        if btn is not None:
+            btn.blockSignals(True)
+            btn.setChecked(on)
+            btn.setText(f"Monitor: {'ON' if on else 'OFF'}")
+            btn.blockSignals(False)
+        if hasattr(self, "_mini_panel") and self._mini_panel is not None and self._mini_panel.isVisible():
+            self._mini_panel.sync_states()
+        if hasattr(self, "_tray_icon") and self._tray_icon is not None and self._tray_available:
+            if hasattr(self, "_tray_monitor_action"):
+                self._tray_monitor_action.blockSignals(True)
+                self._tray_monitor_action.setChecked(on)
+                self._tray_monitor_action.setText(f"Monitor: {'ON' if on else 'OFF'}")
+                self._tray_monitor_action.blockSignals(False)
 
     def _toggle_loop_to_others(self):
         self._set_loop_to_others(not bool(self.state.get("loop_to_others")))
