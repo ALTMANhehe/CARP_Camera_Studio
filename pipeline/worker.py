@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import os
 import time
+from contextlib import nullcontext
 
 import cv2
 import numpy as np
@@ -33,6 +34,14 @@ from engine.gestures import classify_gesture, hands_touch_at_chest, joined_palms
 from ui.settings_store import _chromakey
 
 
+# Effects that never read ``person_mask`` in ``apply`` (fade/blend/own face detector).
+_NO_MASK_EFFECTS = frozenset({
+    "disappear", "ascii", "text_overlay", "full_overlay", "face_overlay",
+})
+# Effects that only read ``person_mask`` while active (or on the rising edge).
+_ACTIVE_ONLY_MASK_EFFECTS = frozenset({"face_pixelate"})
+
+
 class CarpWorker(QObject):
     log_signal = pyqtSignal(str)
     effect_sound_triggered = pyqtSignal(str)   # effect name whose assigned sound should play
@@ -48,6 +57,7 @@ class CarpWorker(QObject):
         self._seg_debug_done = False
         self._gesture_first_log = None
         self._was_active = set()
+        self._last_detectors_active = None
 
     def _log(self, message: str):
         print(message, flush=True)
@@ -195,6 +205,126 @@ class CarpWorker(QObject):
     def _render_air_draw(self, frame, st):
         air_draw.render(frame, st)
 
+    def _run_segmenter(self, mp_image, timestamp_ms, frame_shape):
+        """Run person segmentation and return a uint8 person mask (255 = person)."""
+        seg_result = self.segmenter.segment_for_video(mp_image, timestamp_ms)
+        person_mask = self._person_mask(seg_result, frame_shape)
+        if person_mask is None or float(person_mask.mean()) == 0.0:
+            person_mask = np.zeros(frame_shape, dtype=np.uint8)
+            if not self._seg_debug_done:
+                self._seg_debug_done = True
+                try:
+                    cm = np.asarray(seg_result.category_mask.numpy_view())
+                    self._log(f"DEBUG seg: category_mask shape={cm.shape} "
+                              f"min={cm.min():.3f} max={cm.max():.3f} mean={cm.mean():.3f}")
+                except Exception as e:
+                    self._log(f"DEBUG seg: category_mask error: {e}")
+        return person_mask
+
+    @staticmethod
+    def _effect_priority(name):
+        if name == "face_pixelate":
+            return 0
+        if name in ("disappear", "watchdog-Ayelinn(WIP)"):
+            return 1  # replaces you with the background, beneath overlays
+        if name in ("face_overlay", "full_overlay", "transform_png", "add_png"):
+            return 2
+        if name == "text_overlay":
+            return 3  # drawn last, on top of everything
+        return 1
+
+    def _ordered_candidate_effects(self, st, loader) -> list:
+        """Candidate effects (manual + gesture-bound, incl. fading extras) in apply order."""
+        bindings = st["bindings"]
+        gesture_list = st["gesture_list"]
+        candidate_effects = set()
+        for gesture in gesture_list:
+            effect_name = bindings.get(gesture, {}).get("effect", "(None)")
+            if effect_name != "(None)":
+                candidate_effects.add(effect_name)
+        for k in st["forced_effects"]:
+            candidate_effects.add(k)
+        # Map legacy "transform_png" binding/forced key onto the renamed "add_png" plugin.
+        if "transform_png" in candidate_effects and "add_png" in loader.instances:
+            candidate_effects.discard("transform_png")
+            candidate_effects.add("add_png")
+
+        ordered = []
+        for name in sorted(candidate_effects, key=self._effect_priority):
+            if name == "(None)" or name not in loader.instances or name in ordered:
+                continue
+            ordered.append(name)
+        return ordered
+
+    def _resolve_effect_actives(self, st, ordered_candidates) -> dict:
+        """Compute ``active`` once per effect (with toggle-mode ``just_pressed`` flips)."""
+        bindings = st["bindings"]
+        gesture_list = st["gesture_list"]
+        gesture_state = st["gesture_state"]
+        actives = {}
+        for effect_name in ordered_candidates:
+            active = bool(st["forced_effects"].get(effect_name, False))
+            if effect_name == "add_png":
+                active = active or bool(st["forced_effects"].get("transform_png", False))
+            for gesture in gesture_list:
+                binding = bindings.get(gesture, {})
+                bound_name = binding.get("effect", "(None)")
+                if effect_name == "add_png" and bound_name == "transform_png":
+                    bound_name = "add_png"
+                if bound_name == effect_name:
+                    mode = binding.get("mode", "hold")
+                    s = gesture_state[gesture]
+                    if mode == "hold":
+                        active = active or s["pressed"]
+                    else:
+                        active = active or st["effect_toggles"].get(gesture, False)
+                        if s["just_pressed"]:
+                            st["effect_toggles"][gesture] = not st["effect_toggles"].get(gesture, False)
+                            active = active or st["effect_toggles"][gesture]
+                    break
+            actives[effect_name] = bool(active)
+        return actives
+
+    @staticmethod
+    def _seg_needed_for_effects(st, loader, effect_active) -> bool:
+        """Decide whether the person segmenter is needed for this frame's effects.
+
+        Conservative for unknown/custom effects: any active one gets a real mask.
+        """
+        background_ready = st.get("background") is not None
+        for name, active in effect_active.items():
+            if name in _NO_MASK_EFFECTS:
+                continue
+            eff = loader.instances.get(name)
+            if eff is None:
+                continue
+            if name in _ACTIVE_ONLY_MASK_EFFECTS:
+                if active:
+                    return True
+            elif name in ("glitch", "goku_teleport"):
+                # Needs mask for burst placement and falling-edge return animation
+                # (glitch/goku early-return and reset if person_mask is None).
+                if background_ready and (active
+                                         or getattr(eff, "_was_active", False)
+                                         or getattr(eff, "_returning", False)):
+                    return True
+            elif name in ("add_png", "transform_png"):
+                if active:
+                    lock = getattr(eff, "_lock", None) or nullcontext()
+                    with lock:
+                        items = list(getattr(eff, "pngs", None) or [])
+                    for item in items:
+                        mode = str(item.get("anchor_mode", "auto") or "auto").lower()
+                        # Only "none" avoids person bounds/alpha in _capture; even
+                        # manual "bottom"/"middle" placements size from person bbox.
+                        if mode != "none":
+                            return True
+            else:
+                # Unknown/custom plugin: preserve full mask behavior while active.
+                if active:
+                    return True
+        return False
+
     def _process_frame(self, frame, t0):
         st = self.state
         cam = st.get("vcam")
@@ -219,36 +349,40 @@ class CarpWorker(QObject):
         bindings = st["bindings"]
         gesture_state = st["gesture_state"]
 
-        if st["models_ready"]:
-            rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
-            mp_image = mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb)
+        # --- smart model gating ---
+        # Only run each MediaPipe model when something this frame consumes it.
+        gestures_enabled = bool(st.get("gestures_enabled", True))
+        air_draw_enabled = bool(st.get("air_draw_enabled", False))
+        need_hands = gestures_enabled or air_draw_enabled
 
-            hand_result = self.hand_landmarker.detect_for_video(mp_image, timestamp_ms)
+        models_ready = bool(st["models_ready"])
+        _mp_image = None
+
+        def get_mp_image():
+            nonlocal _mp_image
+            if _mp_image is None:
+                rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
+                _mp_image = mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb)
+            return _mp_image
+
+        hand_ran = False
+        seg_ran = False
+        face_ran = False
+
+        if models_ready and need_hands and self.hand_landmarker is not None:
+            hand_result = self.hand_landmarker.detect_for_video(get_mp_image(), timestamp_ms)
             hands = hand_result.hand_landmarks or []
+            hand_ran = True
 
-            seg_result = self.segmenter.segment_for_video(mp_image, timestamp_ms)
-            person_mask = self._person_mask(seg_result, frame.shape[:2])
-            if person_mask is None or float(person_mask.mean()) == 0.0:
-                person_mask = np.zeros(frame.shape[:2], dtype=np.uint8)
-                if not self._seg_debug_done:
-                    self._seg_debug_done = True
-                    try:
-                        cm = np.asarray(seg_result.category_mask.numpy_view())
-                        self._log(f"DEBUG seg: category_mask shape={cm.shape} "
-                                  f"min={cm.min():.3f} max={cm.max():.3f} mean={cm.mean():.3f}")
-                    except Exception as e:
-                        self._log(f"DEBUG seg: category_mask error: {e}")
+        # Two-hand chest gesture needs person_mask for centering. When <2 hands
+        # (or gestures disabled), hands_touch_at_chest isn't used and effect-driven
+        # mask needs are decided after gesture debounce below.
+        chest_gesture_needs_mask = bool(models_ready and gestures_enabled and len(hands) >= 2)
+        if chest_gesture_needs_mask and self.segmenter is not None:
+            person_mask = self._run_segmenter(get_mp_image(), timestamp_ms, frame.shape[:2])
+            seg_ran = True
 
-            faces = []
-            if self.face_detector is not None:
-                try:
-                    face_result = self.face_detector.detect_for_video(mp_image, timestamp_ms)
-                    for detection in face_result.detections:
-                        bb = detection.bounding_box
-                        faces.append((bb.origin_x, bb.origin_y, bb.width, bb.height))
-                except Exception:
-                    faces = []
-
+        if models_ready and gestures_enabled and hand_ran:
             if len(hands) >= 2:
                 if hands_touch_at_chest(hands, st["width"], st["height"], person_mask):
                     detected_gesture = "two_hands_chest"
@@ -258,8 +392,19 @@ class CarpWorker(QObject):
                 single = classify_gesture(hands[0])
                 if single in ("two_finger_seal", "open_palm", "closed_fist", "pointing_index"):
                     detected_gesture = single
-            if detected_gesture is None and len(hands) >= 1 and faces:
-                if fingers_on_forehead(hands, faces, st["width"], st["height"]):
+            # Worker's face detector is only used for fingers_on_forehead here
+            # (face_pixelate / face_overlay run their own detectors on raw_frame).
+            if detected_gesture is None and len(hands) >= 1 and self.face_detector is not None:
+                faces = []
+                try:
+                    face_result = self.face_detector.detect_for_video(get_mp_image(), timestamp_ms)
+                    face_ran = True
+                    for detection in face_result.detections:
+                        bb = detection.bounding_box
+                        faces.append((bb.origin_x, bb.origin_y, bb.width, bb.height))
+                except Exception:
+                    faces = []
+                if faces and fingers_on_forehead(hands, faces, st["width"], st["height"]):
                     detected_gesture = "fingers_forehead"
 
             if detected_gesture:
@@ -283,10 +428,9 @@ class CarpWorker(QObject):
                                        if st["last_detected_gesture"] else "Hand: not detected"))
 
         # Air draw (pinch thumb+index) / erase (closed fist) - separate from gesture effects
-        if st["models_ready"] and bool(st.get("air_draw_enabled", False)):
+        if st["models_ready"] and air_draw_enabled:
             try:
-                hands_list = hands if "hands" in locals() else []
-                self._update_air_draw(st, hands_list, frame.shape)
+                self._update_air_draw(st, hands, frame.shape)
                 if not st.get("_air_draw_ok_logged"):
                     st["_air_draw_ok_logged"] = True
                     self._log("Air draw active (pinch thumb+index to draw, closed fist to erase)")
@@ -303,17 +447,7 @@ class CarpWorker(QObject):
             st["air_draw_erasing"] = False
             st["air_draw_last"] = None
 
-        # Live Add PNG anchor indicator: run this cheap probe every frame.
-        try:
-            _tx_probe = st["loader"].instances.get("add_png") or st["loader"].instances.get("transform_png")
-            if _tx_probe is not None and hasattr(_tx_probe, "_probe_anchor"):
-                _tx_probe._probe_anchor(person_mask, frame.shape)
-                st["transform_status"] = getattr(_tx_probe, "anchor_status", "") or ""
-        except Exception:
-            pass
-
         # --- gesture debounce / toggle logic ---
-        gestures_enabled = bool(st.get("gestures_enabled", True))
         for gesture in gesture_list:
             s = gesture_state[gesture]
             detected = (detected_gesture == gesture) and gestures_enabled
@@ -357,63 +491,42 @@ class CarpWorker(QObject):
 
 
 
-        # --- apply effects ---
-        out = frame.copy()
-        applied_effects = set()
-        candidate_effects = set()
-        for gesture in gesture_list:
-            effect_name = bindings.get(gesture, {}).get("effect", "(None)")
-            if effect_name != "(None)":
-                candidate_effects.add(effect_name)
-        for k in st["forced_effects"]:
-            candidate_effects.add(k)
+        # Resolve active flags once (also applies toggle-mode just_pressed flips)
+        # so model gating and the effect apply loop see the exact same state.
+        loader = st["loader"]
+        ordered_candidates = self._ordered_candidate_effects(st, loader)
+        effect_active = self._resolve_effect_actives(st, ordered_candidates)
 
+        if not seg_ran and models_ready and self.segmenter is not None:
+            if self._seg_needed_for_effects(st, loader, effect_active):
+                person_mask = self._run_segmenter(get_mp_image(), timestamp_ms, frame.shape[:2])
+                seg_ran = True
+
+        detectors_active = tuple(name for name, ran in (
+            ("hand", hand_ran), ("seg", seg_ran), ("face", face_ran)) if ran)
+        st["detectors_active"] = detectors_active
+        if detectors_active != self._last_detectors_active:
+            self._last_detectors_active = detectors_active
+            label = ", ".join(detectors_active) if detectors_active else "none (all gated off)"
+            self._log(f"Active detectors this frame: {label}")
+
+        # Live Add PNG anchor indicator probe (uses fresh mask when segmenter ran;
+        # keeps last status when person_mask is None because segmenter was gated off).
+        try:
+            _tx_probe = loader.instances.get("add_png") or loader.instances.get("transform_png")
+            if _tx_probe is not None and hasattr(_tx_probe, "_probe_anchor"):
+                _tx_probe._probe_anchor(person_mask, frame.shape)
+                st["transform_status"] = getattr(_tx_probe, "anchor_status", "") or ""
+        except Exception:
+            pass
+
+        # --- apply effects ---
         # Face pixelate runs first on the clean frame; overlays draw
         # afterwards, so faces inside overlay art aren't detected/censored.
         # face_pixelate needs ``raw_frame`` to find real user faces.
-        def _effect_priority(name):
-            if name == "face_pixelate":
-                return 0
-            if name in ("disappear", "watchdog-Ayelinn(WIP)"):
-                return 1  # replaces you with the background, beneath overlays
-            if name in ("face_overlay", "full_overlay", "transform_png", "add_png"):
-                return 2
-            if name == "text_overlay":
-                return 3  # drawn last, on top of everything
-            return 1
-
-        loader = st["loader"]
-        # Map legacy "transform_png" binding/forced key onto the renamed "add_png" plugin.
-        if "transform_png" in candidate_effects and "add_png" in loader.instances:
-            candidate_effects.discard("transform_png")
-            candidate_effects.add("add_png")
-        for effect_name in sorted(candidate_effects, key=_effect_priority):
-            if effect_name == "(None)" or effect_name not in loader.instances:
-                continue
-            if effect_name in applied_effects:
-                continue
-            applied_effects.add(effect_name)
-
-            active = bool(st["forced_effects"].get(effect_name, False))
-            if effect_name == "add_png":
-                active = active or bool(st["forced_effects"].get("transform_png", False))
-            for gesture in gesture_list:
-                binding = bindings.get(gesture, {})
-                bound_name = binding.get("effect", "(None)")
-                if effect_name == "add_png" and bound_name == "transform_png":
-                    bound_name = "add_png"
-                if bound_name == effect_name:
-                    mode = binding.get("mode", "hold")
-                    s = gesture_state[gesture]
-                    if mode == "hold":
-                        active = active or s["pressed"]
-                    else:
-                        active = active or st["effect_toggles"].get(gesture, False)
-                        if s["just_pressed"]:
-                            st["effect_toggles"][gesture] = not st["effect_toggles"].get(gesture, False)
-                            active = active or st["effect_toggles"][gesture]
-                    break
-
+        out = frame.copy()
+        for effect_name in ordered_candidates:
+            active = effect_active[effect_name]
             effect = loader.instances[effect_name]
             # Wire per-effect settings from state (e.g. ASCII bg darkness).
             if effect_name == "ascii":

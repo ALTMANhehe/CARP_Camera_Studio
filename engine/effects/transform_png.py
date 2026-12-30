@@ -510,8 +510,9 @@ class AddPngEffect(Effect):
             self.anchor_status = item["anchor_status"]
             return
         if person_mask is None:
-            item["anchor_status"] = "Anchor: no person detected"
-            self.anchor_status = item["anchor_status"]
+            # Segmenter is gated off while no anchored PNG needs placement;
+            # keep the last known anchor status rather than a false "no person".
+            self.anchor_status = item.get("anchor_status") or self.anchor_status
             return
         alpha = _mask_alpha(person_mask)
         guess = feet_in_frame(alpha)
