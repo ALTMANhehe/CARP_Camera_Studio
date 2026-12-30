@@ -59,19 +59,11 @@ class EffectsTabMixin:
         loop_off = QPushButton("Disable")
         loop_off.setToolTip("Others see your camera")
         switch_row("Preview:", loop_on, loop_off)
-        def set_loop(on):
-            self.state["loop_to_others"] = on
-            self.settings["loop_to_others"] = on
-            loop_on.setChecked(on)
-            loop_off.setChecked(not on)
-
-        def choose(on):
-            set_loop(on)
-            self._save_settings()
-
-        set_loop(bool(self.settings.get("loop_to_others", False)))
-        loop_on.clicked.connect(lambda _c=False: choose(True))
-        loop_off.clicked.connect(lambda _c=False: choose(False))
+        self.loop_preview_on = loop_on
+        self.loop_preview_off = loop_off
+        self._set_loop_to_others(bool(self.settings.get("loop_to_others", False)))
+        loop_on.clicked.connect(lambda _c=False: self._set_loop_to_others(True))
+        loop_off.clicked.connect(lambda _c=False: self._set_loop_to_others(False))
         t.addWidget(cam_box)
 
         qx = QFrame()

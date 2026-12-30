@@ -47,9 +47,10 @@ from ui.tabs.overlays import OverlaysTabMixin
 from ui.tabs.sounds import SoundsTabMixin
 from ui.tabs.settings import SettingsTabMixin
 from ui.tabs.debug import DebugTabMixin
+from ui.mini_mode import MiniTrayMixin
 
 
-class CarpQt(SplashPreviewMixin, EffectsTabMixin, GesturesTabMixin, OverlaysTabMixin, SoundsTabMixin, SettingsTabMixin, DebugTabMixin, QMainWindow):
+class CarpQt(MiniTrayMixin, SplashPreviewMixin, EffectsTabMixin, GesturesTabMixin, OverlaysTabMixin, SoundsTabMixin, SettingsTabMixin, DebugTabMixin, QMainWindow):
     log_signal = pyqtSignal(str)
     api_signal = pyqtSignal(str)
 
@@ -293,6 +294,7 @@ class CarpQt(SplashPreviewMixin, EffectsTabMixin, GesturesTabMixin, OverlaysTabM
         self._build_ui()
         self._restore_window_geometry()
         self._setup_shortcuts()
+        self._init_mini_tray()
         self.log_signal.connect(self._append_log_ui)
         self.api_signal.connect(self._append_api_ui)
 
@@ -382,6 +384,7 @@ class CarpQt(SplashPreviewMixin, EffectsTabMixin, GesturesTabMixin, OverlaysTabM
             ("Ctrl+S", self._save_screenshot),
             ("Ctrl+F", self._toggle_preview_flip_shortcut),
             ("Ctrl+R", self._refresh_cameras),
+            ("Ctrl+M", self.toggle_mini_mode),
             ("Esc", self._panic_stop),
         )
         for key, slot in shortcuts:
@@ -498,7 +501,28 @@ class CarpQt(SplashPreviewMixin, EffectsTabMixin, GesturesTabMixin, OverlaysTabM
         self.tabs.setMinimumWidth(320)
         self.tabs.setMaximumWidth(600)  # wider than this only stretches buttons
         self.tabs.currentChanged.connect(self._on_tab_changed)
-        main_split = self._make_splitter(Qt.Orientation.Horizontal, left, self.tabs)
+
+        # Right panel wrapper with a persistent Mini Mode bar on top
+        right_wrap = QWidget()
+        right_wrap.setMinimumWidth(320)
+        right_wrap.setMaximumWidth(600)
+        right_vlay = QVBoxLayout(right_wrap)
+        right_vlay.setContentsMargins(0, 0, 0, 0)
+        right_vlay.setSpacing(4)
+        mini_row = QHBoxLayout()
+        mini_row.setContentsMargins(0, 0, 0, 0)
+        self.mini_mode_btn = QPushButton("Mini Mode")
+        self.mini_mode_btn.setToolTip(
+            "Collapse into a tiny always-on-top bar of effect toggles. "
+            "Stays above Discord; Ctrl+M also toggles."
+        )
+        self.mini_mode_btn.clicked.connect(self.toggle_mini_mode)
+        mini_row.addWidget(self.mini_mode_btn)
+        mini_row.addStretch(1)
+        right_vlay.addLayout(mini_row)
+        right_vlay.addWidget(self.tabs, 1)
+
+        main_split = self._make_splitter(Qt.Orientation.Horizontal, left, right_wrap)
         layout.addWidget(main_split)
         self._splitters = {"main": main_split, "left": left_split}
         self._restore_splitters()
@@ -1049,6 +1073,24 @@ class CarpQt(SplashPreviewMixin, EffectsTabMixin, GesturesTabMixin, OverlaysTabM
             self.flip_preview_btn.setText(f"Flip: {'ON' if checked else 'OFF'}")
         self._log(f"Preview mirror: {'ON' if checked else 'OFF'}")
 
+    def _set_loop_to_others(self, on: bool):
+        """Toggle the CARP preview video loop (others see CARP mp4 vs your camera)."""
+        on = bool(on)
+        self.state["loop_to_others"] = on
+        self.settings["loop_to_others"] = on
+        self._save_settings()
+        for attr, checked in (("loop_preview_on", on), ("loop_preview_off", not on)):
+            btn = getattr(self, attr, None)
+            if btn is not None:
+                btn.blockSignals(True)
+                btn.setChecked(checked)
+                btn.blockSignals(False)
+        self._sync_mini_and_tray()
+        self._log(f"Preview (CARP video to others): {'ON' if on else 'OFF'}")
+
+    def _toggle_loop_to_others(self):
+        self._set_loop_to_others(not bool(self.state.get("loop_to_others")))
+
     def _toggle_preview_flip_shortcut(self):
         if hasattr(self, "flip_preview_btn"):
             self.flip_preview_btn.setChecked(not self.flip_preview_btn.isChecked())
@@ -1247,6 +1289,7 @@ class CarpQt(SplashPreviewMixin, EffectsTabMixin, GesturesTabMixin, OverlaysTabM
                 item.setText(new_text)
                 item.setForeground(QColor("#2ecc71" if active else "#999999"))
 
+        self._sync_mini_and_tray()
         self._update_status_bar()
 
     def start_http_api(self):
