@@ -57,16 +57,115 @@ def _trim_transparent(img: np.ndarray) -> np.ndarray:
     return img[rows[0]:rows[-1] + 1, cols[0]:cols[-1] + 1]
 
 
+def _load_gif(path):
+    """Load an animated GIF as (frames_bgra, durations_seconds).
+
+    Frames are converted with PIL (handles palette transparency + disposal)
+    and cropped to the union bounding box of non-transparent pixels so the
+    image never jitters or resizes between frames.
+    """
+    try:
+        from PIL import Image
+    except ImportError:
+        return [], []
+    try:
+        im = Image.open(path)
+    except Exception:
+        return [], []
+
+    raw_frames = []
+    durations = []
+    try:
+        n = getattr(im, "n_frames", 1)
+        for idx in range(n):
+            try:
+                im.seek(idx)
+            except EOFError:
+                break
+            rgba = np.array(im.convert("RGBA"), dtype=np.uint8)
+            bgra = cv2.cvtColor(rgba, cv2.COLOR_RGBA2BGRA)
+            # Cap max dimension to keep memory/CPU reasonable for big GIFs.
+            h, w = bgra.shape[:2]
+            max_dim = max(h, w)
+            if max_dim > 640:
+                scale = 640.0 / max_dim
+                bgra = cv2.resize(bgra, (max(1, int(round(w * scale))),
+                                         max(1, int(round(h * scale)))),
+                                  interpolation=cv2.INTER_AREA)
+            raw_frames.append(bgra)
+            dur_ms = im.info.get("duration", 100)
+            try:
+                dur_s = float(dur_ms) / 1000.0
+            except (TypeError, ValueError):
+                dur_s = 0.1
+            if dur_s <= 0.01:
+                dur_s = 0.1
+            durations.append(min(dur_s, 2.0))
+    finally:
+        im.close()
+
+    if not raw_frames:
+        return [], []
+    if len(raw_frames) == 1:
+        return raw_frames, durations
+
+    min_x = min_y = None
+    max_x = max_y = 0
+    for f in raw_frames:
+        alpha = f[:, :, 3]
+        rows = np.nonzero((alpha > 8).any(axis=1))[0]
+        cols = np.nonzero((alpha > 8).any(axis=0))[0]
+        if rows.size and cols.size:
+            r0, r1 = int(rows[0]), int(rows[-1]) + 1
+            c0, c1 = int(cols[0]), int(cols[-1]) + 1
+            min_y = r0 if min_y is None else min(min_y, r0)
+            min_x = c0 if min_x is None else min(min_x, c0)
+            max_y = max(max_y, r1)
+            max_x = max(max_x, c1)
+
+    if min_x is not None and max_x > min_x and max_y > min_y:
+        frames = [f[min_y:max_y, min_x:max_x].copy() for f in raw_frames]
+    else:
+        frames = raw_frames
+    return frames, durations
+
+
+def load_preview_image(path):
+    """Load an image (or first GIF frame) for the Add PNG UI list/preview."""
+    if not path:
+        return None
+    if str(path).lower().endswith(".gif"):
+        try:
+            from PIL import Image
+            im = Image.open(path)
+            try:
+                im.seek(0)
+                rgba = np.array(im.convert("RGBA"), dtype=np.uint8)
+            finally:
+                im.close()
+            if rgba.size == 0:
+                return None
+            bgra = cv2.cvtColor(rgba, cv2.COLOR_RGBA2BGRA)
+            return _trim_transparent(bgra)
+        except Exception:
+            return None
+    return cv2.imread(path, cv2.IMREAD_UNCHANGED)
+
+
 def _smoothstep(t: float) -> float:
     t = min(1.0, max(0.0, t))
     return t * t * (3.0 - 2.0 * t)
 
 
-def _new_png_item(path=None, img=None):
+def _new_png_item(path=None, img=None, gif_frames=None, gif_durations=None):
     return {
         "id": uuid.uuid4().hex[:10],
         "path": path,
         "img": img,
+        "gif_frames": gif_frames,
+        "gif_durations": gif_durations,
+        "gif_index": 0,
+        "gif_time": 0.0,
         "trimmed": _trim_transparent(img) if img is not None else None,
         "trimmed_source": img,
         "size_scale": 1.0,      # 1.0 = 100%
@@ -123,15 +222,28 @@ class AddPngEffect(Effect):
         self.anchor_mode = str(item.get("anchor_mode", "auto"))
 
     def add_png(self, path, img=None):
+        gif_frames = None
+        gif_durations = None
+        if path and str(path).lower().endswith(".gif"):
+            gif_frames, gif_durations = _load_gif(path)
+            if gif_frames:
+                img = gif_frames[0]
+            else:
+                gif_frames = None
+                gif_durations = None
         if img is None:
             img = cv2.imread(path, cv2.IMREAD_UNCHANGED)
         if img is None:
             return None
         if img.ndim == 2:
-            img = cv2.cvtColor(img, cv2.COLOR_GRAY2BGR)
+            img = cv2.cvtColor(img, cv2.COLOR_GRAY2BGRA if gif_frames else cv2.COLOR_GRAY2BGR)
         elif img.ndim == 3 and img.shape[2] == 1:
-            img = cv2.cvtColor(img, cv2.COLOR_GRAY2BGR)
-        item = _new_png_item(path=path, img=img)
+            img = cv2.cvtColor(img, cv2.COLOR_GRAY2BGRA if gif_frames else cv2.COLOR_GRAY2BGR)
+        item = _new_png_item(path=path, img=img,
+                             gif_frames=gif_frames, gif_durations=gif_durations)
+        if gif_frames:
+            item["trimmed"] = img
+            item["trimmed_source"] = img
         with self._lock:
             self.pngs.append(item)
             self._sync_compat_from_first_locked()
@@ -241,6 +353,10 @@ class AddPngEffect(Effect):
             self._sync_compat_from_first_locked()
 
     def get_trimmed(self, item):
+        frames = item.get("gif_frames")
+        if frames:
+            idx = int(item.get("gif_index", 0)) % len(frames)
+            return frames[idx]
         img = item.get("img")
         if item.get("trimmed_source") is not img:
             item["trimmed"] = _trim_transparent(img)
@@ -541,6 +657,20 @@ class AddPngEffect(Effect):
         # hiding the user is handled separately by the manual Disappear toggle.
         any_visible = False
         for item in self.pngs:
+            frames = item.get("gif_frames")
+            if frames and len(frames) > 1:
+                durations = item.get("gif_durations") or []
+                t = float(item.get("gif_time", 0.0)) + min(max(float(step_dt), 0.0), 0.25)
+                idx = int(item.get("gif_index", 0)) % len(frames)
+                for _ in range(len(frames)):
+                    dur = durations[idx] if idx < len(durations) else 0.1
+                    if t < dur:
+                        break
+                    t -= dur
+                    idx = (idx + 1) % len(frames)
+                item["gif_time"] = t
+                item["gif_index"] = idx
+
             if active and not item.get("was_active", False):
                 self._clear(item)
                 self._capture(item, frame, background, person_mask)

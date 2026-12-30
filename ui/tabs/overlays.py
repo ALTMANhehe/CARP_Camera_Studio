@@ -27,6 +27,7 @@ try:
 except Exception:  # pragma: no cover - font dropdown falls back to "(Default)"
     text_overlay_fonts = None
 
+from engine.effects.transform_png import load_preview_image
 from ui.common import _widget_alive
 
 
@@ -550,7 +551,7 @@ class OverlaysTabMixin:
             path = it.get("path")
             if not path or not os.path.exists(path):
                 continue
-            img = cv2.imread(path, cv2.IMREAD_UNCHANGED)
+            img = load_preview_image(path)
             if img is None:
                 continue
             item_id = eff.add_png(path, img=img)
@@ -824,9 +825,9 @@ class OverlaysTabMixin:
     def _set_transform_image(self, path: str, source: str = ""):
         """Add a PNG to the Add PNG list (multi-PNG)."""
         try:
-            img = cv2.imread(path, cv2.IMREAD_UNCHANGED)
+            img = load_preview_image(path)
             if img is None:
-                self._log(f"Failed to load PNG: {path}")
+                self._log(f"Failed to load image: {path}")
                 return
             self._remember_upload(path)
             eff = self._get_add_png_effect()
@@ -853,8 +854,8 @@ class OverlaysTabMixin:
 
     def _pick_transform_image(self):
         paths, _filt = QFileDialog.getOpenFileNames(
-            self, "Add PNG images", str(Path.home()),
-            "Transparent PNG (*.png);;Image files (*.png *.jpg *.jpeg *.bmp *.gif);;All files (*)")
+            self, "Add images (PNG, GIF, ...)", str(Path.home()),
+            "Images (*.png *.gif *.jpg *.jpeg *.bmp *.webp);;Animated GIF (*.gif);;Transparent PNG (*.png);;All files (*)")
         for path in paths:
             self._set_transform_image(path)
 

@@ -27,6 +27,7 @@ from app.config import (
     MODEL_FACE,
 )
 from engine.loader import EffectLoader
+from engine.effects.transform_png import load_preview_image
 from engine.gestures import (
     load_bindings, _Gate,
 )
@@ -134,7 +135,7 @@ class CarpQt(SplashPreviewMixin, EffectsTabMixin, GesturesTabMixin, OverlaysTabM
                 path = it.get("path")
                 if not path or not os.path.exists(path):
                     continue
-                img = cv2.imread(path, cv2.IMREAD_UNCHANGED)
+                img = load_preview_image(path)
                 if img is None:
                     continue
                 item_id = _tx_eff.add_png(path, img=img)
