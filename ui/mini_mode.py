@@ -113,6 +113,11 @@ class MiniControlPanel(QWidget):
         self._niri_sync_timer.setInterval(25)
         self._niri_sync_timer.timeout.connect(self._flush_niri_move)
 
+        self._mini_mon_timer = QTimer(self)
+        self._mini_mon_timer.setInterval(66)
+        self._mini_mon_timer.timeout.connect(self._tick_mini_monitor)
+        self._mini_mon_timer.start()
+
         self.setWindowTitle(MINI_TITLE)
         self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating, True)
         self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
@@ -250,6 +255,19 @@ class MiniControlPanel(QWidget):
         lay.addLayout(grid)
 
         # --- Bottom controls: camera + preview + release all ---
+        # --- Live "What Others See" mini monitor ---
+        mon_row = QHBoxLayout()
+        mon_row.setContentsMargins(0, 0, 0, 0)
+        self._mini_mon_label = QLabel("What others see")
+        self._mini_mon_label.setMinimumHeight(80)
+        self._mini_mon_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self._mini_mon_label.setStyleSheet(
+            "background-color: #0A090A; color: #838283; "
+            "border: 1px solid #4a4a55; border-radius: 6px; font-size: 10px;"
+        )
+        mon_row.addWidget(self._mini_mon_label, 1)
+        lay.addLayout(mon_row)
+
         bot = QHBoxLayout()
         bot.setSpacing(5)
         self.btn_cam = QPushButton("Cam: OFF")
@@ -576,6 +594,37 @@ class MiniControlPanel(QWidget):
             self.win._start()
         self.sync_states()
         self.win._schedule_niri_refocus()
+
+    def _tick_mini_monitor(self):
+        import cv2
+        from PyQt6.QtGui import QPixmap, QImage
+        st = self.win.state
+        running = bool(self.win._running and not self.win._stop_pending)
+        if not running:
+            self._mini_mon_label.setText("Camera off")
+            self._mini_mon_label.setPixmap(QPixmap())
+            return
+        loop_on = bool(st.get("loop_to_others"))
+        with st["frame_lock"]:
+            frame = st.get("latest_output")
+        if frame is None:
+            return
+        if loop_on:
+            from ui.loop_feed import LOOP_VIDEO
+            frame = LOOP_VIDEO.frame(frame.shape[1], frame.shape[0])
+        vis = frame.copy()
+        avail = self._mini_mon_label.size()
+        h, w = vis.shape[:2]
+        if avail.width() > 0 and avail.height() > 0:
+            scale = min(avail.width() / w, avail.height() / h)
+            nw, nh = max(1, int(w * scale)), max(1, int(h * scale))
+        else:
+            nw, nh = w, h
+        vis = cv2.resize(vis, (nw, nh), interpolation=cv2.INTER_AREA)
+        rgb = cv2.cvtColor(vis, cv2.COLOR_BGR2RGB)
+        img = QImage(rgb.data, nw, nh, nw * 3, QImage.Format.Format_RGB888).copy()
+        self._mini_mon_label.setPixmap(QPixmap.fromImage(img))
+        self._mini_mon_label.setText("")
 
     def _toggle_monitor(self, *_):
         if self.win.monitor_window is None:
