@@ -286,7 +286,7 @@ class MiniControlPanel(QWidget):
 
         bot.addWidget(self.btn_cam, 2)
         bot.addWidget(self.btn_preview, 2)
-        self.btn_monitor = QPushButton("Monitor: OFF")
+        self.btn_monitor = QPushButton("Monitor: ON")
         self.btn_monitor.setCheckable(True)
         self.btn_monitor.setToolTip("Always-on-top 'What Others See' preview (exact virtual camera output).")
         self.btn_monitor.setMinimumHeight(28)
@@ -578,11 +578,10 @@ class MiniControlPanel(QWidget):
         self.win._schedule_niri_refocus()
 
     def _toggle_monitor(self, *_):
-        from ui.monitor import CARPMonitor
         if self.win.monitor_window is None:
+            from ui.monitor import CARPMonitor
             self.win.monitor_window = CARPMonitor(self.win)
         self.win.monitor_window.setVisible(not self.win.monitor_window.isVisible())
-        self.win._sync_monitor()
 
     def _toggle_loop_to_others(self, *_):
         self.win._toggle_loop_to_others()
@@ -606,12 +605,12 @@ class MiniControlPanel(QWidget):
             self.btn_preview.setText(prev_text)
         if self.btn_preview.isChecked() != prev_on:
             self.btn_preview.setChecked(prev_on)
-        mon_on = bool(self.win.monitor_window is not None and self.win.monitor_window.isVisible())
-        mon_text = f"Monitor: {'ON' if mon_on else 'OFF'}"
+        mon_on = True
+        mon_text = "Monitor: ON"
         if self.btn_monitor.text() != mon_text:
             self.btn_monitor.setText(mon_text)
-        if self.btn_monitor.isChecked() != mon_on:
-            self.btn_monitor.setChecked(mon_on)
+        if not self.btn_monitor.isChecked():
+            self.btn_monitor.setChecked(True)
 
     def closeEvent(self, event):
         if getattr(self.win, "_quitting", False):
